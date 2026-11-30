@@ -1,6 +1,6 @@
 # allgui
 
-A collection of 11 parallel desktop GUI implementations of the same frameless, per-pixel transparent popup window (`492 × 622` outer canvas wrapping a `420 × 520` bound-card shell with soft drop shadows, glossy crimson header, metallic binding rings, close button, and an overlapping amber `Today` pill button) across different languages, runtimes, and rendering stacks.
+This repo has the same GUI built across 11 languages and frameworks: a frameless, transparent popup card with a glossy red header, metallic binding rings, a close (`×`) button, a dark body, soft drop shadows, and a yellow `Today` button at the bottom.
 
 ## Preview
 
