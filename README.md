@@ -16,21 +16,21 @@ Each implementation renders a `492 × 622` px transparent surface containing a `
 
 ## Implementations (13 Stacks)
 
-| Directory | Language & Runtime | Framework & Rendering Stack | Build / Run Commands |
-| :--- | :--- | :--- | :--- |
-| [`cgui/`](cgui/) | C (C17) | Win32 (`UpdateLayeredWindow`) + GDI+ Flat C API (`CMake`) | `cd cgui && cmake -S . -B build && cmake --build build --config Release && .\build\Release\cgui.exe` |
-| [`cppgui/`](cppgui/) | C++17 | Win32 (`UpdateLayeredWindow`) + GDI+ (`CMake`) | `cd cppgui && cmake -S . -B build && cmake --build build --config Release && .\build\Release\cppgui.exe` |
-| [`dotgui/`](dotgui/) | C# (.NET Framework 4.8) | WinForms + Win32 P/Invoke (`UpdateLayeredWindow`) + GDI+ | `cd dotgui && dotnet build dotgui.csproj -c Release && .\bin\Release\net48\dotgui.exe` |
-| [`dotwinformgui/`](dotwinformgui/) | C# (.NET 11) | WinForms + `[LibraryImport]` Win32 (`UpdateLayeredWindow`) + GDI+ | `cd dotwinformgui && dotnet build -c Release && .\bin\Release\net11.0-windows\dotwinformgui.exe` |
-| [`dotwinuigui/`](dotwinuigui/) | C# (.NET 11, `x64`) | WinUI 3 (`Microsoft.WindowsAppSDK`) + `Windows.UI.Composition` | `cd dotwinuigui && dotnet build -c Release -p:Platform=x64 && .\bin\x64\Release\net11.0-windows10.0.19041.0\dotwinuigui.exe` |
-| [`dotwpfgui/`](dotwpfgui/) | C# (.NET 11) | WPF (`AllowsTransparency` + `FrameworkElement.OnRender`) | `cd dotwpfgui && dotnet build -c Release && .\bin\Release\net11.0-windows\dotwpfgui.exe` |
-| [`electrongui/`](electrongui/) | TypeScript | Electron 35 + DPI-aware HTML5 `<canvas>` | `cd electrongui && npm install && npm run dist && .\release\win-unpacked\electrongui.exe` |
-| [`gogui/`](gogui/) | Go 1.26 | Win32 (`UpdateLayeredWindow`) + custom SDF CPU 2D renderer (`gfx`) | `cd gogui && go build -ldflags "-H=windowsgui" -o gogui.exe . && .\gogui.exe` |
-| [`javagui/`](javagui/) | Java 25+ | Swing (`PERPIXEL_TRANSLUCENT`) + Java 2D (`Graphics2D`, Maven) | `cd javagui && mvn package && java -jar target/javagui.jar` |
-| [`pygui/`](pygui/) | Python 3.11+ (stdlib) | `ctypes` Win32 (`UpdateLayeredWindow`) + GDI+ | `cd pygui && $env:PYTHONPATH="src"; python -m pygui` |
-| [`qtgui/`](qtgui/) | C++17 | Qt 6 Widgets (`FramelessWindowHint` + `WA_TranslucentBackground`, CMake) | `cd qtgui && cmake --preset llvm-mingw-release && cmake --build --preset llvm-mingw-release && .\build\release\qtgui.exe` |
-| [`rustgui/`](rustgui/) | Rust (2021) | `winit` + `tiny-skia` + `fontdue` + `windows-sys` | `cd rustgui && cargo build --release && .\target\release\rustgui.exe` |
-| [`taurigui/`](taurigui/) | TypeScript + Rust | Tauri 2.0 + Vite (`transparent` frameless WebView) | `cd taurigui && npm install && npm run tauri build && .\src-tauri\target\release\taurigui.exe` |
+| Language | Directory | Language & Runtime | Framework & Rendering Stack | Build / Run Commands |
+| :---: | :--- | :--- | :--- | :--- |
+| <img src="launcher/assets/logo/cgui.png" width="28" height="28" alt="cgui" /> | [`cgui/`](cgui/) | C (C17) | Win32 (`UpdateLayeredWindow`) + GDI+ Flat C API (`CMake`) | `cd cgui && cmake -S . -B build && cmake --build build --config Release && .\build\Release\cgui.exe` |
+| <img src="launcher/assets/logo/cppgui.png" width="28" height="28" alt="cppgui" /> | [`cppgui/`](cppgui/) | C++17 | Win32 (`UpdateLayeredWindow`) + GDI+ (`CMake`) | `cd cppgui && cmake -S . -B build && cmake --build build --config Release && .\build\Release\cppgui.exe` |
+| <img src="launcher/assets/logo/dotgui.png" width="28" height="28" alt="dotgui" /> | [`dotgui/`](dotgui/) | C# (.NET Framework 4.8) | WinForms + Win32 P/Invoke (`UpdateLayeredWindow`) + GDI+ | `cd dotgui && dotnet build dotgui.csproj -c Release && .\bin\Release\net48\dotgui.exe` |
+| <img src="launcher/assets/logo/dotwinformgui.png" width="28" height="28" alt="dotwinformgui" /> | [`dotwinformgui/`](dotwinformgui/) | C# (.NET 11) | WinForms + `[LibraryImport]` Win32 (`UpdateLayeredWindow`) + GDI+ | `cd dotwinformgui && dotnet build -c Release && .\bin\Release\net11.0-windows\dotwinformgui.exe` |
+| <img src="launcher/assets/logo/dotwinuigui.png" width="28" height="28" alt="dotwinuigui" /> | [`dotwinuigui/`](dotwinuigui/) | C# (.NET 11, `x64`) | WinUI 3 (`Microsoft.WindowsAppSDK`) + `Windows.UI.Composition` | `cd dotwinuigui && dotnet build -c Release -p:Platform=x64 && .\bin\x64\Release\net11.0-windows10.0.19041.0\dotwinuigui.exe` |
+| <img src="launcher/assets/logo/dotwpfgui.png" width="28" height="28" alt="dotwpfgui" /> | [`dotwpfgui/`](dotwpfgui/) | C# (.NET 11) | WPF (`AllowsTransparency` + `FrameworkElement.OnRender`) | `cd dotwpfgui && dotnet build -c Release && .\bin\Release\net11.0-windows\dotwpfgui.exe` |
+| <img src="launcher/assets/logo/electrongui.png" width="28" height="28" alt="electrongui" /> | [`electrongui/`](electrongui/) | TypeScript | Electron 35 + DPI-aware HTML5 `<canvas>` | `cd electrongui && npm install && npm run dist && .\release\win-unpacked\electrongui.exe` |
+| <img src="launcher/assets/logo/gogui.png" width="28" height="28" alt="gogui" /> | [`gogui/`](gogui/) | Go 1.26 | Win32 (`UpdateLayeredWindow`) + custom SDF CPU 2D renderer (`gfx`) | `cd gogui && go build -ldflags "-H=windowsgui" -o gogui.exe . && .\gogui.exe` |
+| <img src="launcher/assets/logo/javagui.png" width="28" height="28" alt="javagui" /> | [`javagui/`](javagui/) | Java 25+ | Swing (`PERPIXEL_TRANSLUCENT`) + Java 2D (`Graphics2D`, Maven) | `cd javagui && mvn package && java -jar target/javagui.jar` |
+| <img src="launcher/assets/logo/pygui.png" width="28" height="28" alt="pygui" /> | [`pygui/`](pygui/) | Python 3.11+ (stdlib) | `ctypes` Win32 (`UpdateLayeredWindow`) + GDI+ | `cd pygui && $env:PYTHONPATH="src"; python -m pygui` |
+| <img src="launcher/assets/logo/qtgui.png" width="28" height="28" alt="qtgui" /> | [`qtgui/`](qtgui/) | C++17 | Qt 6 Widgets (`FramelessWindowHint` + `WA_TranslucentBackground`, CMake) | `cd qtgui && cmake --preset llvm-mingw-release && cmake --build --preset llvm-mingw-release && .\build\release\qtgui.exe` |
+| <img src="launcher/assets/logo/rustgui.png" width="28" height="28" alt="rustgui" /> | [`rustgui/`](rustgui/) | Rust (2021) | `winit` + `tiny-skia` + `fontdue` + `windows-sys` | `cd rustgui && cargo build --release && .\target\release\rustgui.exe` |
+| <img src="launcher/assets/logo/taurigui.png" width="28" height="28" alt="taurigui" /> | [`taurigui/`](taurigui/) | TypeScript + Rust | Tauri 2.0 + Vite (`transparent` frameless WebView) | `cd taurigui && npm install && npm run tauri build && .\src-tauri\target\release\taurigui.exe` |
 
 ## Unified Launcher (`launcher/`)
 
