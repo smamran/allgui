@@ -1,0 +1,201 @@
+#include "ui/CalendarShellWindow.h"
+#include "ui/CalendarHeader.h"
+#include "ui/CalendarShellTheme.h"
+#include "ui/PillActionButton.h"
+
+#include <QKeyEvent>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPainterPath>
+#include <QVBoxLayout>
+
+CalendarShellWindow::CalendarShellWindow(QWidget* parent)
+    : QWidget(parent)
+    , m_header(new CalendarHeader(this))
+    , m_contentContainer(new QWidget(this))
+    , m_contentLayout(new QVBoxLayout(m_contentContainer))
+    , m_actionButton(new PillActionButton(tr("Done"), this)) {
+    // Frameless, transparent top-level window
+    setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+    setAttribute(Qt::WA_TranslucentBackground, true);
+    setAttribute(Qt::WA_NoSystemBackground, true);
+    setWindowTitle(tr("Calendar"));
+
+    // Clean empty content canvas ready for user widgets
+    m_contentContainer->setAttribute(Qt::WA_TranslucentBackground, true);
+    m_contentLayout->setContentsMargins(0, 0, 0, 0);
+    m_contentLayout->setSpacing(0);
+
+    connect(m_header, &CalendarHeader::closeRequested, this, &QWidget::close);
+    connect(m_actionButton, &QAbstractButton::clicked, this, &CalendarShellWindow::actionClicked);
+
+    setCardSize(CalendarShellTheme::DefaultCardSize);
+
+    // Ensure overlapping layers (rings header & pill button) stay above content
+    m_contentContainer->lower();
+    m_header->raise();
+    m_actionButton->raise();
+}
+
+QRectF CalendarShellWindow::cardRect() const {
+    const QMargins& m = CalendarShellTheme::OuterMargins;
+    return QRectF(
+        m.left(),
+        m.top(),
+        qMax(120, width() - m.left() - m.right()),
+        qMax(160, height() - m.top() - m.bottom())
+    );
+}
+
+void CalendarShellWindow::setCardSize(const QSize& size) {
+    const QMargins& m = CalendarShellTheme::OuterMargins;
+    const QSize totalSize(
+        size.width() + m.left() + m.right(),
+        size.height() + m.top() + m.bottom()
+    );
+    setFixedSize(totalSize);
+    updateChildGeometry();
+}
+
+QSize CalendarShellWindow::cardSize() const {
+    return cardRect().size().toSize();
+}
+
+void CalendarShellWindow::setContentWidget(QWidget* widget) {
+    while (QLayoutItem* item = m_contentLayout->takeAt(0)) {
+        if (QWidget* existing = item->widget()) {
+            existing->deleteLater();
+        }
+        delete item;
+    }
+    if (widget) {
+        m_contentLayout->addWidget(widget);
+    }
+}
+
+void CalendarShellWindow::setActionButtonText(const QString& text) {
+    m_actionButton->setText(text);
+}
+
+void CalendarShellWindow::updateChildGeometry() {
+    const QRectF card = cardRect();
+
+    // 1. Header spans full card width and extends upward for the protruding rings
+    const int headerX = qRound(card.left());
+    const int headerY = qRound(card.top() - CalendarShellTheme::RingProtrudeTop);
+    const int headerW = qRound(card.width());
+    const int headerH = qRound(CalendarShellTheme::RingProtrudeTop) + CalendarShellTheme::HeaderHeight;
+    m_header->setGeometry(headerX, headerY, headerW, headerH);
+
+    // 2. Bottom overlapping yellow pill button centered horizontally on the bottom edge
+    const int pillCenterY = qRound(card.bottom()) + CalendarShellTheme::PillVerticalOffsetFromBottom;
+    const int pillVisualTop = pillCenterY - (CalendarShellTheme::PillButtonSize.height() / 2);
+    const int btnX = qRound(card.center().x() - m_actionButton->width() * 0.5);
+    const int btnY = pillVisualTop - CalendarShellTheme::PillShadowPadTop;
+    m_actionButton->move(btnX, btnY);
+
+    // 3. Clean middle content container inside the black body, clear of header & pill button
+    const int pillOverlapInside = qMax(0, qRound(card.bottom()) - pillVisualTop);
+    const int contentX = qRound(card.left()) + CalendarShellTheme::ContentPaddingLeft;
+    const int contentY = qRound(card.top()) + CalendarShellTheme::HeaderHeight + CalendarShellTheme::ContentPaddingTop;
+    const int contentW = qRound(card.width()) - CalendarShellTheme::ContentPaddingLeft - CalendarShellTheme::ContentPaddingRight;
+    const int contentH = qRound(card.height())
+                       - CalendarShellTheme::HeaderHeight
+                       - CalendarShellTheme::ContentPaddingTop
+                       - pillOverlapInside
+                       - CalendarShellTheme::ContentPaddingBottom;
+    m_contentContainer->setGeometry(contentX, contentY, qMax(0, contentW), qMax(0, contentH));
+}
+
+void CalendarShellWindow::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    updateChildGeometry();
+}
+
+void CalendarShellWindow::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Escape) {
+        close();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+void CalendarShellWindow::paintCardDropShadow(QPainter& painter, const QRectF& card) const {
+    const qreal r = CalendarShellTheme::CardCornerRadius;
+    const int layers = 18;
+    const qreal maxSpread = 24.0;
+    const qreal offsetY = 10.0;
+
+    painter.save();
+    painter.setPen(Qt::NoPen);
+
+    for (int i = layers; i >= 1; --i) {
+        const qreal ratio = static_cast<qreal>(i) / static_cast<qreal>(layers);
+        const qreal spread = maxSpread * ratio;
+        const qreal alpha = (1.0 - ratio) * (1.0 - ratio) * 26.0;
+
+        QRectF shadowRect = card.adjusted(
+            -spread * 0.85,
+            -spread * 0.45 + offsetY,
+            spread * 0.85,
+            spread + offsetY
+        );
+
+        QPainterPath path;
+        path.addRoundedRect(shadowRect, r + spread * 0.45, r + spread * 0.45);
+        painter.fillPath(path, QColor(0, 0, 0, qRound(alpha)));
+    }
+
+    painter.restore();
+}
+
+void CalendarShellWindow::paintDarkBody(QPainter& painter, const QRectF& card) const {
+    const qreal r = CalendarShellTheme::CardCornerRadius;
+    const qreal bodyTop = card.top() + CalendarShellTheme::HeaderHeight;
+
+    // Square top edge (joins red header), rounded bottom corners
+    QPainterPath bodyPath;
+    bodyPath.moveTo(card.left(), bodyTop);
+    bodyPath.lineTo(card.right(), bodyTop);
+    bodyPath.lineTo(card.right(), card.bottom() - r);
+    bodyPath.arcTo(QRectF(card.right() - r * 2.0, card.bottom() - r * 2.0, r * 2.0, r * 2.0), 0.0, -90.0);
+    bodyPath.lineTo(card.left() + r, card.bottom());
+    bodyPath.arcTo(QRectF(card.left(), card.bottom() - r * 2.0, r * 2.0, r * 2.0), 270.0, -90.0);
+    bodyPath.closeSubpath();
+
+    QLinearGradient bodyGrad(QPointF(card.left(), bodyTop), card.bottomLeft());
+    bodyGrad.setColorAt(0.0, CalendarShellTheme::BodyTopColor);
+    bodyGrad.setColorAt(1.0, CalendarShellTheme::BodyBottomColor);
+    painter.fillPath(bodyPath, bodyGrad);
+
+    // Subtle top seam highlight right below the red header
+    painter.save();
+    painter.setClipPath(bodyPath);
+    painter.setPen(QPen(CalendarShellTheme::BodyTopSeamHighlight, 1.0));
+    painter.drawLine(QPointF(card.left(), bodyTop + 0.5), QPointF(card.right(), bodyTop + 0.5));
+
+    // Crisp subtle 1px inner border around left, right, and bottom rounded edges
+    QRectF inner = card.adjusted(0.6, 0.0, -0.6, -0.6);
+    QPainterPath borderPath;
+    borderPath.moveTo(inner.left(), bodyTop);
+    borderPath.lineTo(inner.left(), inner.bottom() - r);
+    borderPath.arcTo(QRectF(inner.left(), inner.bottom() - r * 2.0, r * 2.0, r * 2.0), 180.0, 90.0);
+    borderPath.lineTo(inner.right() - r, inner.bottom());
+    borderPath.arcTo(QRectF(inner.right() - r * 2.0, inner.bottom() - r * 2.0, r * 2.0, r * 2.0), 270.0, 90.0);
+    borderPath.lineTo(inner.right(), bodyTop);
+    painter.strokePath(borderPath, QPen(CalendarShellTheme::BodyInnerStroke, 1.0));
+    painter.restore();
+}
+
+void CalendarShellWindow::paintEvent(QPaintEvent* /*event*/) {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const QRectF card = cardRect();
+
+    // 1. Soft outer drop shadow around the entire card
+    paintCardDropShadow(painter, card);
+
+    // 2. Main dark/black body below the red header
+    paintDarkBody(painter, card);
+}

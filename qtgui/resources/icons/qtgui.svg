@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Red header gradient matching CalendarShellTheme -->
+    <linearGradient id="headerGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F04A46"/>
+      <stop offset="55%" stop-color="#C92320"/>
+      <stop offset="100%" stop-color="#9B1513"/>
+    </linearGradient>
+
+    <!-- Dark body gradient matching CalendarShellTheme -->
+    <linearGradient id="bodyGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E2028"/>
+      <stop offset="100%" stop-color="#0E1015"/>
+    </linearGradient>
+
+    <!-- Metallic binding ring gradient -->
+    <linearGradient id="ringMetal" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#6B737E"/>
+      <stop offset="22%" stop-color="#D2D9E0"/>
+      <stop offset="40%" stop-color="#FFFFFF"/>
+      <stop offset="62%" stop-color="#9CA4AE"/>
+      <stop offset="85%" stop-color="#5B626B"/>
+      <stop offset="100%" stop-color="#3E434B"/>
+    </linearGradient>
+    <linearGradient id="ringShade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.35"/>
+      <stop offset="30%" stop-color="#FFFFFF" stop-opacity="0.0"/>
+      <stop offset="78%" stop-color="#000000" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.45"/>
+    </linearGradient>
+
+    <!-- Yellow/Amber pill gradient matching PillActionButton -->
+    <linearGradient id="pillGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFE65C"/>
+      <stop offset="50%" stop-color="#FFC20E"/>
+      <stop offset="100%" stop-color="#F29400"/>
+    </linearGradient>
+
+    <!-- Cheek blush gradient -->
+    <radialGradient id="blushGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FF6E94" stop-opacity="0.90"/>
+      <stop offset="60%" stop-color="#FF6E94" stop-opacity="0.40"/>
+      <stop offset="100%" stop-color="#FF6E94" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Soft Layered Card Drop Shadow (no SVG filter needed, works everywhere) -->
+  <rect x="46" y="88" width="420" height="384" rx="94" ry="94" fill="#000000" fill-opacity="0.05"/>
+  <rect x="52" y="90" width="408" height="372" rx="88" ry="88" fill="#000000" fill-opacity="0.08"/>
+  <rect x="58" y="92" width="396" height="360" rx="82" ry="82" fill="#000000" fill-opacity="0.12"/>
+  <rect x="62" y="94" width="388" height="352" rx="78" ry="78" fill="#000000" fill-opacity="0.16"/>
+
+  <!-- Dark Rounded Card Body (square top at y=210, rounded bottom rx=76) -->
+  <path d="M 64 210 H 448 V 364 A 76 76 0 0 1 372 440 H 140 A 76 76 0 0 1 64 364 Z"
+        fill="url(#bodyGrad)"/>
+
+  <!-- Red Gradient Header Band (rounded top rx=76, square bottom at y=210) -->
+  <path d="M 64 210 V 164 A 76 76 0 0 1 140 88 H 372 A 76 76 0 0 1 448 164 V 210 Z"
+        fill="url(#headerGrad)"/>
+
+  <!-- Subtle outer rim & inner gloss highlights -->
+  <path d="M 66 210 V 164 A 74 74 0 0 1 140 90 H 372 A 74 74 0 0 1 446 164 V 210"
+        fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="3"/>
+  <path d="M 66 210 V 364 A 74 74 0 0 0 140 438 H 372 A 74 74 0 0 0 446 364 V 210"
+        fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="2.5"/>
+
+  <!-- Seam separating red header from dark body -->
+  <line x1="64" y1="210" x2="448" y2="210" stroke="#000000" stroke-opacity="0.72" stroke-width="4"/>
+  <line x1="65" y1="213" x2="447" y2="213" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>
+
+  <!-- 3 Chunky Metallic Binding Rings + Grommet Holes -->
+  <!-- Left Ring (cx=152) -->
+  <g>
+    <rect x="132" y="88" width="40" height="58" rx="20" ry="20" fill="#000000" fill-opacity="0.22"/>
+    <circle cx="152" cy="134" r="22" fill="#170405"/>
+    <circle cx="152" cy="134" r="22" fill="none" stroke="#FF9C9C" stroke-opacity="0.20" stroke-width="3"/>
+    <rect x="135" y="42" width="34" height="100" rx="17" ry="17" fill="url(#ringMetal)"/>
+    <rect x="135" y="42" width="34" height="100" rx="17" ry="17" fill="url(#ringShade)"/>
+    <line x1="146" y1="54" x2="146" y2="128" stroke="#FFFFFF" stroke-opacity="0.76" stroke-width="4" stroke-linecap="round"/>
+    <rect x="135" y="42" width="34" height="100" rx="17" ry="17" fill="none" stroke="#181A20" stroke-opacity="0.58" stroke-width="2.5"/>
+  </g>
+
+  <!-- Center Ring (cx=256) -->
+  <g>
+    <rect x="236" y="88" width="40" height="58" rx="20" ry="20" fill="#000000" fill-opacity="0.22"/>
+    <circle cx="256" cy="134" r="22" fill="#170405"/>
+    <circle cx="256" cy="134" r="22" fill="none" stroke="#FF9C9C" stroke-opacity="0.20" stroke-width="3"/>
+    <rect x="239" y="42" width="34" height="100" rx="17" ry="17" fill="url(#ringMetal)"/>
+    <rect x="239" y="42" width="34" height="100" rx="17" ry="17" fill="url(#ringShade)"/>
+    <line x1="250" y1="54" x2="250" y2="128" stroke="#FFFFFF" stroke-opacity="0.76" stroke-width="4" stroke-linecap="round"/>
+    <rect x="239" y="42" width="34" height="100" rx="17" ry="17" fill="none" stroke="#181A20" stroke-opacity="0.58" stroke-width="2.5"/>
+  </g>
+
+  <!-- Right Ring (cx=360) -->
+  <g>
+    <rect x="340" y="88" width="40" height="58" rx="20" ry="20" fill="#000000" fill-opacity="0.22"/>
+    <circle cx="360" cy="134" r="22" fill="#170405"/>
+    <circle cx="360" cy="134" r="22" fill="none" stroke="#FF9C9C" stroke-opacity="0.20" stroke-width="3"/>
+    <rect x="343" y="42" width="34" height="100" rx="17" ry="17" fill="url(#ringMetal)"/>
+    <rect x="343" y="42" width="34" height="100" rx="17" ry="17" fill="url(#ringShade)"/>
+    <line x1="354" y1="54" x2="354" y2="128" stroke="#FFFFFF" stroke-opacity="0.76" stroke-width="4" stroke-linecap="round"/>
+    <rect x="343" y="42" width="34" height="100" rx="17" ry="17" fill="none" stroke="#181A20" stroke-opacity="0.58" stroke-width="2.5"/>
+  </g>
+
+  <!-- Cute Kawaii Face on Dark Card Body -->
+  <!-- Rosy blush cheeks -->
+  <ellipse cx="144" cy="336" rx="34" ry="21" fill="url(#blushGrad)"/>
+  <ellipse cx="368" cy="336" rx="34" ry="21" fill="url(#blushGrad)"/>
+
+  <!-- Left Eye (big cute dark iris + bright sparkles) -->
+  <circle cx="182" cy="296" r="30" fill="#FFFBF2"/>
+  <circle cx="185" cy="298" r="23.5" fill="#1B1824"/>
+  <circle cx="175" cy="287" r="9" fill="#FFFFFF"/>
+  <circle cx="195" cy="308" r="4.2" fill="#FFFFFF" fill-opacity="0.92"/>
+
+  <!-- Right Eye (big cute dark iris + bright sparkles) -->
+  <circle cx="330" cy="296" r="30" fill="#FFFBF2"/>
+  <circle cx="327" cy="298" r="23.5" fill="#1B1824"/>
+  <circle cx="317" cy="287" r="9" fill="#FFFFFF"/>
+  <circle cx="337" cy="308" r="4.2" fill="#FFFFFF" fill-opacity="0.92"/>
+
+  <!-- Cute tiny happy cat/rounded smile -->
+  <path d="M 233 328 Q 244.5 344 256 329 Q 267.5 344 279 328"
+        fill="none" stroke="#FFE6A3" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Cute 4-point sparkle accent -->
+  <path d="M 400 244 Q 400 258 414 258 Q 400 258 400 272 Q 400 258 386 258 Q 400 258 400 244 Z"
+        fill="#FFD54F" fill-opacity="0.94"/>
+
+  <!-- Bottom Overlapping Yellow/Amber Pill Badge (Signature PillActionButton!) -->
+  <!-- Layered pill drop shadow -->
+  <rect x="148" y="405" width="216" height="76" rx="38" ry="38" fill="#000000" fill-opacity="0.14"/>
+  <rect x="153" y="407" width="206" height="69" rx="34.5" ry="34.5" fill="#000000" fill-opacity="0.22"/>
+  <!-- Pill body -->
+  <rect x="158" y="404" width="196" height="62" rx="31" ry="31" fill="url(#pillGrad)"/>
+  <path d="M 186 411 H 326" stroke="#FFFFFF" stroke-opacity="0.60" stroke-width="4" stroke-linecap="round"/>
+  <rect x="158" y="404" width="196" height="62" rx="31" ry="31" fill="none" stroke="#7A4800" stroke-opacity="0.45" stroke-width="3"/>
+  <!-- Cute dot + dash detail inside pill -->
+  <circle cx="222" cy="435" r="6" fill="#2A1B00" fill-opacity="0.72"/>
+  <rect x="238" y="429" width="56" height="12" rx="6" ry="6" fill="#2A1B00" fill-opacity="0.72"/>
+</svg>

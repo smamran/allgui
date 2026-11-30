@@ -1,0 +1,7 @@
+# Node / Vite frontend dependencies and build outputs
+node_modules/
+dist/
+
+# Tauri / Rust build artifacts and generated schemas
+src-tauri/target/
+src-tauri/gen/schemas/

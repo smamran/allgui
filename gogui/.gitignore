@@ -1,0 +1,4 @@
+# Go binaries and test outputs
+*.exe
+*.test
+*.out

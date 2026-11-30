@@ -1,0 +1,18 @@
+# CMake / Build outputs
+build/
+cmake-build-*/
+out/
+
+# Compiled binaries and objects
+*.exe
+*.obj
+*.o
+*.a
+*.lib
+*.pdb
+*.ilk
+*.exp
+*.res
+
+# Local CMake user presets
+CMakeUserPresets.json

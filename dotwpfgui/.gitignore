@@ -1,0 +1,10 @@
+# .NET build outputs
+bin/
+obj/
+AppPackages/
+BundleArtifacts/
+
+# Visual Studio / Rider user files
+*.user
+*.suo
+.vs/

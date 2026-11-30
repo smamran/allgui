@@ -1,0 +1,8 @@
+# Java / Maven / Gradle build outputs
+target/
+out/
+build/
+dist/
+*.class
+*.jar
+.gradle/

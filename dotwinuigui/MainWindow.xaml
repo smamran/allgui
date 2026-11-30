@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="appcs11winui.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid
+        x:Name="RootGrid"
+        Width="492"
+        Height="622"
+        Background="Transparent"
+        IsTabStop="True"
+        KeyDown="OnRootKeyDown"
+        PointerMoved="OnRootPointerMoved"
+        PointerExited="OnRootPointerExited"
+        PointerPressed="OnRootPointerPressed"
+        PointerReleased="OnRootPointerReleased"
+        PointerCaptureLost="OnRootPointerCaptureLost">
+
+        <!-- Custom vector chrome rendered with crisp antialiased Shapes & Composition gradients -->
+        <Canvas
+            x:Name="ChromeCanvas"
+            Width="492"
+            Height="622"
+            IsHitTestVisible="False">
+
+            <!-- 1. Card 18-layer outer soft drop shadow -->
+            <Canvas x:Name="CardShadowLayer" Width="492" Height="622" />
+
+            <!-- 2. Main dark body (y: 124..566) with square top and 22px rounded bottom -->
+            <Path x:Name="BodyShape" />
+            <Line x:Name="BodyTopSeam" />
+            <Path x:Name="BodyInnerBorder" />
+
+            <!-- 3. Top red gradient header (x: 36, y: 46, w: 420, h: 78) -->
+            <Path x:Name="HeaderShape" />
+            <Path x:Name="HeaderGloss" />
+            <Line x:Name="HeaderBottomSeam" />
+
+            <!-- 4. Four metallic binding rings & recessed grommets -->
+            <Canvas x:Name="RingsLayer" Width="492" Height="622" />
+
+            <!-- 5. Top-right subtle close ("X") button -->
+            <Ellipse
+                x:Name="CloseButtonCircle"
+                Canvas.Left="414"
+                Canvas.Top="60"
+                Width="28"
+                Height="28"
+                Visibility="Collapsed" />
+            <Line
+                x:Name="CloseCrossLine1"
+                X1="423"
+                Y1="69"
+                X2="433"
+                Y2="79"
+                StrokeThickness="1.85"
+                StrokeStartLineCap="Round"
+                StrokeEndLineCap="Round" />
+            <Line
+                x:Name="CloseCrossLine2"
+                X1="433"
+                Y1="69"
+                X2="423"
+                Y2="79"
+                StrokeThickness="1.85"
+                StrokeStartLineCap="Round"
+                StrokeEndLineCap="Round" />
+
+            <!-- 6. Bottom overlapping yellow pill drop shadow -->
+            <Canvas x:Name="PillShadowLayer" Width="492" Height="622" />
+        </Canvas>
+
+        <!-- Clean empty middle content slot (x: 56, y: 140, w: 380, h: 385) for calendar grids / custom cells -->
+        <ContentPresenter
+            x:Name="BodyContentArea"
+            x:FieldModifier="public"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Margin="56,140,0,0"
+            Width="380"
+            Height="385" />
+
+        <!-- Dedicated circular hit target for the top-right close ("X") button -->
+        <Button
+            x:Name="CloseButton"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Margin="414,60,0,0"
+            Width="28"
+            Height="28"
+            Padding="0"
+            BorderThickness="0"
+            IsTabStop="False"
+            AutomationProperties.Name="Close"
+            Click="OnCloseButtonClick"
+            PointerEntered="OnCloseButtonPointerEntered"
+            PointerExited="OnCloseButtonPointerExited"
+            PointerPressed="OnCloseButtonPointerPressed"
+            PointerReleased="OnCloseButtonPointerReleased"
+            PointerCaptureLost="OnCloseButtonPointerCaptureLost">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Ellipse Width="28" Height="28" Fill="#01000000" />
+                </ControlTemplate>
+            </Button.Template>
+        </Button>
+
+        <!-- Dedicated pill-shaped hit target for the bottom overlapping yellow pill button -->
+        <Button
+            x:Name="PillButton"
+            HorizontalAlignment="Left"
+            VerticalAlignment="Top"
+            Margin="152,543,0,0"
+            Width="188"
+            Height="46"
+            Padding="0"
+            BorderThickness="0"
+            IsTabStop="False"
+            AutomationProperties.Name="Today"
+            Click="OnPillButtonClick"
+            PointerMoved="OnPillButtonPointerMoved"
+            PointerExited="OnPillButtonPointerExited"
+            PointerPressed="OnPillButtonPointerPressed"
+            PointerReleased="OnPillButtonPointerReleased"
+            PointerCaptureLost="OnPillButtonPointerCaptureLost">
+            <Button.Template>
+                <ControlTemplate TargetType="Button">
+                    <Border Width="188" Height="46" CornerRadius="23" Background="#01000000" />
+                </ControlTemplate>
+            </Button.Template>
+        </Button>
+
+        <!-- 7. Bottom overlapping yellow pill button rendered cleanly above body slot -->
+        <Canvas
+            x:Name="PillOverlayCanvas"
+            Width="492"
+            Height="622"
+            IsHitTestVisible="False">
+            <Grid
+                x:Name="PillButtonHost"
+                Canvas.Left="152"
+                Canvas.Top="543"
+                Width="188"
+                Height="46">
+                <Rectangle
+                    x:Name="PillBackground"
+                    Width="188"
+                    Height="46"
+                    RadiusX="23"
+                    RadiusY="23" />
+                <Rectangle
+                    x:Name="PillInnerSpecular"
+                    Margin="1"
+                    Width="186"
+                    Height="44"
+                    RadiusX="22"
+                    RadiusY="22"
+                    StrokeThickness="1.4"
+                    Fill="Transparent" />
+                <Rectangle
+                    x:Name="PillOuterBorder"
+                    Width="188"
+                    Height="46"
+                    RadiusX="23"
+                    RadiusY="23"
+                    StrokeThickness="1.0"
+                    Fill="Transparent" />
+                <TextBlock
+                    x:Name="PillLabelText"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    FontFamily="Segoe UI"
+                    FontSize="14.67"
+                    FontWeight="SemiBold"
+                    Text="Today" />
+            </Grid>
+        </Canvas>
+    </Grid>
+</Window>

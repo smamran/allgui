@@ -1,0 +1,75 @@
+#pragma once
+
+#include <QSize>
+#include <QWidget>
+
+class CalendarHeader;
+class PillActionButton;
+class QVBoxLayout;
+
+/**
+ * @brief Frameless, transparent desktop popup shell structured like a bound
+ *        calendar card:
+ *          - Red gradient header with 4 metallic rings & subtle close button
+ *          - Solid dark/black rounded body with an empty, extensible content canvas
+ *          - Pill-shaped overlapping yellow/amber button across the bottom edge
+ *          - Generous transparent outer padding for rings, shadows, and button
+ */
+class CalendarShellWindow : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit CalendarShellWindow(QWidget* parent = nullptr);
+
+    /**
+     * @brief Returns the visual rectangle of the calendar card (excluding
+     *        transparent outer padding).
+     */
+    QRectF cardRect() const;
+
+    /**
+     * @brief Sets the size of the inner calendar card; automatically expands
+     *        the outer transparent window to preserve padding.
+     */
+    void setCardSize(const QSize& size);
+    QSize cardSize() const;
+
+    /**
+     * @brief Access the clean dark inner canvas where you can place a calendar
+     *        grid, dates, or any custom widgets.
+     */
+    QWidget* contentContainer() const { return m_contentContainer; }
+    QVBoxLayout* contentLayout() const { return m_contentLayout; }
+
+    /**
+     * @brief Convenience helper that replaces any existing widget in the
+     *        content canvas with @p widget.
+     */
+    void setContentWidget(QWidget* widget);
+
+    /**
+     * @brief Access the header or bottom pill button for customization.
+     */
+    CalendarHeader* header() const { return m_header; }
+    PillActionButton* actionButton() const { return m_actionButton; }
+
+    void setActionButtonText(const QString& text);
+
+signals:
+    void actionClicked();
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+
+private:
+    void updateChildGeometry();
+    void paintCardDropShadow(QPainter& painter, const QRectF& card) const;
+    void paintDarkBody(QPainter& painter, const QRectF& card) const;
+
+    CalendarHeader* m_header = nullptr;
+    QWidget* m_contentContainer = nullptr;
+    QVBoxLayout* m_contentLayout = nullptr;
+    PillActionButton* m_actionButton = nullptr;
+};

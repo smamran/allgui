@@ -1,0 +1,18 @@
+# CMake / Qt build outputs
+build/
+cmake-build-*/
+out/
+
+# Compiled binaries and objects
+*.exe
+*.obj
+*.o
+*.a
+*.lib
+*.pdb
+*.ilk
+
+# Qt Creator / local user settings
+.qtcreator/
+CMakeLists.txt.user*
+CMakeUserPresets.json

@@ -1,0 +1,23 @@
+# OS generated files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+._*
+
+# IDE / Editor temporary and cache files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.tmp
+*.bak
+*.log
+
+# Crash dumps
+*.dmp
+*.mdmp
+*.hdmp
+hs_err_pid*.log
+core

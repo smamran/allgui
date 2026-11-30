@@ -1,0 +1,6 @@
+#ifndef APPCCUTE_RESOURCE_H
+#define APPCCUTE_RESOURCE_H
+
+#define IDI_APPICON 101
+
+#endif /* APPCCUTE_RESOURCE_H */

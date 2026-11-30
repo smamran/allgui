@@ -1,0 +1,21 @@
+[package]
+name = "apprustcute"
+version = "0.1.0"
+edition = "2021"
+description = "Frameless, per-pixel transparent desktop popup window in pure Rust using winit and tiny-skia"
+
+[dependencies]
+winit = "0.30"
+tiny-skia = "0.11"
+fontdue = "0.9"
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+softbuffer = "0.4"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_WindowsAndMessaging",
+] }

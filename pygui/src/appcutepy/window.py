@@ -1,0 +1,552 @@
+"""Frameless per-pixel transparent layered popup window and event loop."""
+
+from __future__ import annotations
+
+import ctypes
+import time
+import uuid
+from ctypes import wintypes
+from typing import Callable
+
+from .config import PopupConfig
+from .geometry import (
+    content_rect,
+    hit_test_close,
+    hit_test_header_drag,
+    hit_test_pill,
+)
+from .renderer import (
+    ContentPainter,
+    PopupContentDelegate,
+    PopupRenderer,
+    PopupRenderState,
+    render_cute_icon_surface,
+)
+from .win32 import (
+    AC_SRC_ALPHA,
+    AC_SRC_OVER,
+    BLENDFUNCTION,
+    CS_HREDRAW,
+    CS_VREDRAW,
+    HTCLIENT,
+    ICON_BIG,
+    ICON_SMALL,
+    IDC_ARROW,
+    IDC_HAND,
+    LPARAM,
+    LRESULT,
+    SM_CXSCREEN,
+    SM_CYSCREEN,
+    SW_SHOWNORMAL,
+    SWP_NOACTIVATE,
+    SWP_NOSIZE,
+    SWP_NOZORDER,
+    TME_LEAVE,
+    TRACKMOUSEEVENT,
+    ULW_ALPHA,
+    VK_ESCAPE,
+    WM_CAPTURECHANGED,
+    WM_DESTROY,
+    WM_ERASEBKGND,
+    WM_KEYDOWN,
+    WM_LBUTTONDOWN,
+    WM_LBUTTONUP,
+    WM_MOUSELEAVE,
+    WM_MOUSEMOVE,
+    WM_NCDESTROY,
+    WM_SETCURSOR,
+    WM_SETICON,
+    WM_SYSKEYDOWN,
+    WM_TIMER,
+    WNDCLASSEXW,
+    WNDPROC,
+    WPARAM,
+    WS_EX_APPWINDOW,
+    WS_EX_LAYERED,
+    WS_EX_TOPMOST,
+    WS_POPUP,
+    GdiplusSession,
+    PremultipliedDIBSurface,
+    enable_dpi_awareness,
+    kernel32,
+    signed_hiword,
+    signed_loword,
+    user32,
+)
+
+TIMER_HOVER_ANIM = 1
+_HWND_REGISTRY: dict[int, "LayeredPopupWindow"] = {}
+
+
+def _set_cursor(cursor_id: int) -> None:
+    hcursor = user32.LoadCursorW(None, ctypes.c_void_p(cursor_id))
+    if hcursor:
+        user32.SetCursor(hcursor)
+
+
+class LayeredPopupWindow:
+    """Frameless 492x622 layered Win32 popup window with per-pixel premultiplied ARGB."""
+
+    def __init__(
+        self,
+        config: PopupConfig | None = None,
+        *,
+        on_pill_click: Callable[["LayeredPopupWindow"], None] | None = None,
+        on_close: Callable[["LayeredPopupWindow"], None] | None = None,
+        content_delegate: PopupContentDelegate | None = None,
+        paint_content_fn: ContentPainter | None = None,
+        quit_on_destroy: bool = True,
+    ) -> None:
+        self.config = config or PopupConfig()
+        self.on_pill_click = on_pill_click
+        self.on_close = on_close
+        self.content_delegate = content_delegate
+        self.quit_on_destroy = quit_on_destroy
+
+        self.state = PopupRenderState()
+        self.renderer = PopupRenderer(
+            self.config,
+            content_delegate=content_delegate,
+            paint_content_fn=paint_content_fn,
+        )
+
+        self._gdiplus: GdiplusSession | None = None
+        self._surface: PremultipliedDIBSurface | None = None
+        self._hwnd: wintypes.HWND | None = None
+        self._hinstance: wintypes.HINSTANCE | None = None
+        self._class_name: str | None = None
+        self._wndproc_ref: WNDPROC | None = None
+        self._icons: list[wintypes.HICON] = []
+
+        self._tracking_leave = False
+        self._dragging = False
+        self._drag_start_cursor = (0, 0)
+        self._drag_start_win = (0, 0)
+        self._pressed_target: str | None = None
+
+        self._hover_timer_active = False
+        self._last_anim_time = 0.0
+        self._last_cursor_client = (-1, -1)
+
+    @property
+    def hwnd(self) -> wintypes.HWND | None:
+        return self._hwnd
+
+    @property
+    def is_open(self) -> bool:
+        return self._hwnd is not None
+
+    def create(self, x: int | None = None, y: int | None = None, show: bool = True) -> None:
+        """Initialize GDI+, create the layered window, render, and optionally show it."""
+        if self._hwnd is not None:
+            return
+
+        enable_dpi_awareness()
+        self._gdiplus = GdiplusSession()
+
+        layout = self.config.layout
+        width = layout.window_width
+        height = layout.window_height
+
+        if x is None:
+            screen_w = user32.GetSystemMetrics(SM_CXSCREEN)
+            x = (screen_w - width) // 2
+        if y is None:
+            screen_h = user32.GetSystemMetrics(SM_CYSCREEN)
+            y = (screen_h - height) // 2
+
+        self._surface = PremultipliedDIBSurface.create(width, height)
+        self._hinstance = kernel32.GetModuleHandleW(None)
+        self._class_name = f"AppCutePyPopup_{uuid.uuid4().hex[:10]}"
+
+        # Keep WNDPROC reference alive for the lifetime of the window.
+        self._wndproc_ref = WNDPROC(self._wnd_proc)
+
+        wc = WNDCLASSEXW()
+        wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+        wc.style = CS_HREDRAW | CS_VREDRAW
+        wc.lpfnWndProc = self._wndproc_ref
+        wc.cbClsExtra = 0
+        wc.cbWndExtra = 0
+        wc.hInstance = self._hinstance
+        wc.hIcon = None
+        wc.hCursor = user32.LoadCursorW(None, ctypes.c_void_p(IDC_ARROW))
+        wc.hbrBackground = None
+        wc.lpszMenuName = None
+        wc.lpszClassName = self._class_name
+        wc.hIconSm = None
+
+        if not user32.RegisterClassExW(ctypes.byref(wc)):
+            self._cleanup_resources()
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        ex_style = WS_EX_LAYERED | WS_EX_APPWINDOW
+        if self.config.topmost:
+            ex_style |= WS_EX_TOPMOST
+
+        hwnd = user32.CreateWindowExW(
+            ex_style,
+            self._class_name,
+            self.config.title,
+            WS_POPUP,
+            x,
+            y,
+            width,
+            height,
+            None,
+            None,
+            self._hinstance,
+            None,
+        )
+        if not hwnd:
+            self._cleanup_resources()
+            raise ctypes.WinError(ctypes.get_last_error())
+
+        self._hwnd = hwnd
+        _HWND_REGISTRY[int(hwnd)] = self
+
+        self._apply_window_icons(hwnd)
+        self.render_and_present()
+
+        if show:
+            user32.ShowWindow(hwnd, SW_SHOWNORMAL)
+            user32.SetForegroundWindow(hwnd)
+
+    def _apply_window_icons(self, hwnd: wintypes.HWND) -> None:
+        """Create cute 32x32 and 64x64 HICONs via GDI+ and attach them to the window."""
+        for size, icon_slot in ((32, ICON_SMALL), (64, ICON_BIG)):
+            surf = render_cute_icon_surface(size)
+            try:
+                hicon = surf.create_hicon()
+                if hicon and hicon.value:
+                    self._icons.append(hicon)
+                    user32.SendMessageW(hwnd, WM_SETICON, icon_slot, int(hicon.value))
+            finally:
+                surf.dispose()
+
+    def render_and_present(self) -> None:
+        """Re-render the premultiplied ARGB surface and push it via UpdateLayeredWindow."""
+        if self._surface is None or self._hwnd is None:
+            return
+
+        self.renderer.render(self._surface, self.state)
+
+        layout = self.config.layout
+        size = wintypes.SIZE(layout.window_width, layout.window_height)
+        src_pt = wintypes.POINT(0, 0)
+        blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
+
+        screen_dc = user32.GetDC(None)
+        try:
+            ok = user32.UpdateLayeredWindow(
+                self._hwnd,
+                screen_dc,
+                None,
+                ctypes.byref(size),
+                self._surface.hdc,
+                ctypes.byref(src_pt),
+                0,
+                ctypes.byref(blend),
+                ULW_ALPHA,
+            )
+            if not ok:
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            if screen_dc:
+                user32.ReleaseDC(None, screen_dc)
+
+    def run(self) -> int:
+        """Create (if needed) and run the Win32 message loop until closed."""
+        if self._hwnd is None:
+            self.create()
+
+        msg = wintypes.MSG()
+        while True:
+            ret = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+            if ret == 0:
+                return int(msg.wParam)
+            if ret == -1:
+                raise ctypes.WinError(ctypes.get_last_error())
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+
+    def close(self) -> None:
+        """Destroy the window cleanly."""
+        if self._hwnd is not None:
+            user32.DestroyWindow(self._hwnd)
+
+    def _start_hover_anim(self) -> None:
+        target = 1.0 if self.state.pill_hovered else 0.0
+        if abs(self.state.pill_hover_t - target) < 1e-4:
+            self.state.pill_hover_t = target
+            self._stop_hover_anim()
+            return
+        if not self._hover_timer_active and self._hwnd is not None:
+            self._last_anim_time = time.perf_counter()
+            user32.SetTimer(self._hwnd, TIMER_HOVER_ANIM, 16, None)
+            self._hover_timer_active = True
+
+    def _stop_hover_anim(self) -> None:
+        if self._hover_timer_active and self._hwnd is not None:
+            user32.KillTimer(self._hwnd, TIMER_HOVER_ANIM)
+            self._hover_timer_active = False
+
+    def _step_hover_anim(self) -> None:
+        now = time.perf_counter()
+        dt_ms = max(0.0, (now - self._last_anim_time) * 1000.0)
+        self._last_anim_time = now
+
+        duration = max(1.0, self.config.hover_anim_ms)
+        step = dt_ms / duration
+        target = 1.0 if self.state.pill_hovered else 0.0
+
+        if target > self.state.pill_hover_t:
+            self.state.pill_hover_t = min(1.0, self.state.pill_hover_t + step)
+        else:
+            self.state.pill_hover_t = max(0.0, self.state.pill_hover_t - step)
+
+        if abs(self.state.pill_hover_t - target) < 1e-3:
+            self.state.pill_hover_t = target
+            self._stop_hover_anim()
+
+        self.render_and_present()
+
+    def _hit_test_interactive(self, x: float, y: float) -> bool:
+        layout = self.config.layout
+        if hit_test_close(x, y, layout):
+            return True
+        if hit_test_pill(x, y, layout, pressed=self.state.pill_pressed):
+            return True
+        if self.content_delegate is not None:
+            if self.content_delegate.hit_test_content(x, y, content_rect(layout)):
+                return True
+        return False
+
+    def _wnd_proc(self, hwnd: wintypes.HWND, msg: int, wparam: WPARAM, lparam: LPARAM) -> LRESULT:
+        if msg == WM_ERASEBKGND:
+            return 1
+
+        if msg == WM_SETCURSOR:
+            if (lparam & 0xFFFF) == HTCLIENT:
+                x, y = self._last_cursor_client
+                _set_cursor(IDC_HAND if self._hit_test_interactive(x, y) else IDC_ARROW)
+                return 1
+
+        if msg == WM_MOUSEMOVE:
+            x = float(signed_loword(lparam))
+            y = float(signed_hiword(lparam))
+            self._last_cursor_client = (int(x), int(y))
+
+            if not self._tracking_leave:
+                tme = TRACKMOUSEEVENT(ctypes.sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0)
+                if user32.TrackMouseEvent(ctypes.byref(tme)):
+                    self._tracking_leave = True
+
+            if self._dragging:
+                pt = wintypes.POINT()
+                if user32.GetCursorPos(ctypes.byref(pt)):
+                    new_x = self._drag_start_win[0] + (pt.x - self._drag_start_cursor[0])
+                    new_y = self._drag_start_win[1] + (pt.y - self._drag_start_cursor[1])
+                    user32.SetWindowPos(
+                        hwnd,
+                        None,
+                        new_x,
+                        new_y,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    )
+                return 0
+
+            self._handle_pointer_move(x, y)
+            return 0
+
+        if msg == WM_MOUSELEAVE:
+            self._tracking_leave = False
+            self._last_cursor_client = (-1, -1)
+            if self._pressed_target is None and not self._dragging:
+                changed = self.state.close_hovered or self.state.pill_hovered
+                self.state.close_hovered = False
+                self.state.pill_hovered = False
+                self._start_hover_anim()
+                if changed:
+                    self.render_and_present()
+            return 0
+
+        if msg == WM_LBUTTONDOWN:
+            x = float(signed_loword(lparam))
+            y = float(signed_hiword(lparam))
+            self._handle_lbutton_down(hwnd, x, y)
+            return 0
+
+        if msg == WM_LBUTTONUP:
+            x = float(signed_loword(lparam))
+            y = float(signed_hiword(lparam))
+            self._handle_lbutton_up(x, y)
+            return 0
+
+        if msg == WM_CAPTURECHANGED:
+            self._dragging = False
+            self._pressed_target = None
+            changed = self.state.close_pressed or self.state.pill_pressed
+            self.state.close_pressed = False
+            self.state.pill_pressed = False
+            if changed:
+                self.render_and_present()
+            return 0
+
+        if msg == WM_TIMER and wparam == TIMER_HOVER_ANIM:
+            self._step_hover_anim()
+            return 0
+
+        if msg in (WM_KEYDOWN, WM_SYSKEYDOWN):
+            if wparam == VK_ESCAPE:
+                self.close()
+                return 0
+
+        if msg == WM_DESTROY:
+            self._stop_hover_anim()
+            if self.on_close is not None:
+                self.on_close(self)
+            self._cleanup_resources()
+            if self.quit_on_destroy:
+                user32.PostQuitMessage(0)
+            return 0
+
+        if msg == WM_NCDESTROY:
+            _HWND_REGISTRY.pop(int(hwnd), None)
+            self._hwnd = None
+            if self._class_name and self._hinstance:
+                user32.UnregisterClassW(self._class_name, self._hinstance)
+                self._class_name = None
+            return 0
+
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    def _handle_pointer_move(self, x: float, y: float) -> None:
+        layout = self.config.layout
+        in_close = hit_test_close(x, y, layout)
+        in_pill = hit_test_pill(x, y, layout, pressed=self.state.pill_pressed)
+        if self._pressed_target == "pill":
+            in_pill = in_pill or hit_test_pill(x, y, layout, pressed=False)
+
+        prev = (
+            self.state.close_hovered,
+            self.state.close_pressed,
+            self.state.pill_hovered,
+            self.state.pill_pressed,
+        )
+
+        if self._pressed_target == "close":
+            self.state.close_pressed = in_close
+            self.state.close_hovered = in_close
+        elif self._pressed_target == "pill":
+            self.state.pill_pressed = in_pill
+            self.state.pill_hovered = in_pill
+        else:
+            self.state.close_hovered = in_close
+            self.state.pill_hovered = in_pill
+
+        curr = (
+            self.state.close_hovered,
+            self.state.close_pressed,
+            self.state.pill_hovered,
+            self.state.pill_pressed,
+        )
+        if curr != prev:
+            self._start_hover_anim()
+            self.render_and_present()
+
+    def _handle_lbutton_down(self, hwnd: wintypes.HWND, x: float, y: float) -> None:
+        layout = self.config.layout
+
+        if hit_test_close(x, y, layout):
+            self._pressed_target = "close"
+            self.state.close_pressed = True
+            self.state.close_hovered = True
+            user32.SetCapture(hwnd)
+            self.render_and_present()
+            return
+
+        if hit_test_pill(x, y, layout, pressed=False):
+            self._pressed_target = "pill"
+            self.state.pill_pressed = True
+            self.state.pill_hovered = True
+            user32.SetCapture(hwnd)
+            self.render_and_present()
+            return
+
+        if hit_test_header_drag(x, y, layout):
+            cur = wintypes.POINT()
+            rect = wintypes.RECT()
+            if user32.GetCursorPos(ctypes.byref(cur)) and user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                self._dragging = True
+                self._drag_start_cursor = (cur.x, cur.y)
+                self._drag_start_win = (rect.left, rect.top)
+                user32.SetCapture(hwnd)
+            return
+
+    def _handle_lbutton_up(self, x: float, y: float) -> None:
+        if self._dragging:
+            self._dragging = False
+            user32.ReleaseCapture()
+            return
+
+        if self._pressed_target is None:
+            return
+
+        target = self._pressed_target
+        self._pressed_target = None
+        user32.ReleaseCapture()
+
+        layout = self.config.layout
+        if target == "close":
+            was_inside = hit_test_close(x, y, layout)
+            self.state.close_pressed = False
+            self.state.close_hovered = was_inside
+            if was_inside:
+                self.close()
+                return
+            self.render_and_present()
+            return
+
+        if target == "pill":
+            was_inside = hit_test_pill(x, y, layout, pressed=True) or hit_test_pill(x, y, layout, pressed=False)
+            self.state.pill_pressed = False
+            self.state.pill_hovered = was_inside
+            self._start_hover_anim()
+            self.render_and_present()
+            if was_inside and self.on_pill_click is not None:
+                self.on_pill_click(self)
+
+    def _cleanup_resources(self) -> None:
+        for hicon in self._icons:
+            user32.DestroyIcon(hicon)
+        self._icons.clear()
+
+        if self._surface is not None:
+            self._surface.dispose()
+            self._surface = None
+
+        if self._gdiplus is not None:
+            self._gdiplus.close()
+            self._gdiplus = None
+
+
+def run_popup(
+    config: PopupConfig | None = None,
+    *,
+    on_pill_click: Callable[[LayeredPopupWindow], None] | None = None,
+    on_close: Callable[[LayeredPopupWindow], None] | None = None,
+    content_delegate: PopupContentDelegate | None = None,
+    paint_content_fn: ContentPainter | None = None,
+) -> int:
+    """Convenience entry point to create and run the popup window."""
+    window = LayeredPopupWindow(
+        config=config,
+        on_pill_click=on_pill_click,
+        on_close=on_close,
+        content_delegate=content_delegate,
+        paint_content_fn=paint_content_fn,
+    )
+    return window.run()
