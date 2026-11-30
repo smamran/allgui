@@ -1,0 +1,9 @@
+# Node dependencies and TypeScript/Electron build outputs
+node_modules/
+dist/
+dist-scripts/
+release/
+
+# Logs and incremental build caches
+*.tsbuildinfo
+npm-debug.log*

@@ -1,6 +1,10 @@
+# Rust build artifacts
 target/
-node_modules/
-dist/
+**/*.rs.bk
+
+# Local build outputs and logs
+*.exe
+*.res
 *.log
 *.tmp
 *.lnk

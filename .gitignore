@@ -23,13 +23,5 @@ build.bat
 hs_err_pid*.log
 core
 
-# Generated launcher shortcut
+# Generated launcher shortcuts
 *.lnk
-
-# Unignored build/dependency folders in existing projects
-dotwpfgui/bin/
-dotwpfgui/obj/
-electrongui/node_modules/
-electrongui/dist/
-electrongui/dist-scripts/
-electrongui/release/
