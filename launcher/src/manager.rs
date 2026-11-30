@@ -318,13 +318,10 @@ impl LauncherManager {
         self.apps[idx].run_state = RunState::Building;
         self.apps[idx].push_log(LogStream::System, format!("$ {build_cmd}"));
 
-        let mut cmd = Command::new("cmd");
-        cmd.arg("/C")
-            .arg(&build_cmd)
-            .current_dir(&cwd)
+        let mut cmd = build_shell_command(&build_cmd);
+        cmd.current_dir(&cwd)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .creation_flags(CREATE_NO_WINDOW);
+            .stderr(Stdio::piped());
         for (k, v) in env {
             cmd.env(k, v);
         }
@@ -695,6 +692,16 @@ fn spawn_io_and_waiter(
     });
 }
 
+fn build_shell_command(command: &str) -> Command {
+    let mut cmd = Command::new("cmd");
+    // Use /S /C with raw_arg so cmd.exe strips only the outer quotes and
+    // does not receive CRT-escaped \" sequences around inner quoted flags.
+    cmd.args(["/S", "/C"])
+        .raw_arg(format!("\"{command}\""))
+        .creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
 fn split_command_line(cmd: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut current = String::new();
@@ -767,5 +774,16 @@ mod tests {
     fn split_command_line_handles_quotes() {
         let parts = split_command_line("\"my dir\\app.exe\" --flag \"hello world\"");
         assert_eq!(parts, vec!["my dir\\app.exe", "--flag", "hello world"]);
+    }
+
+    #[test]
+    fn build_shell_command_preserves_inner_quotes() {
+        let output = build_shell_command(r#"echo "-H=windowsgui" && echo ok"#)
+            .output()
+            .expect("cmd should run");
+        assert!(output.status.success());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let lines: Vec<&str> = stdout.lines().map(|l| l.trim()).collect();
+        assert_eq!(lines, vec!["\"-H=windowsgui\"", "ok"]);
     }
 }
