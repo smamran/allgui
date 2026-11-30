@@ -2,7 +2,7 @@
 
 A lightweight, pure-Rust desktop launcher (`eframe`/`egui` + `windows-sys`) for building, launching, benchmarking, and visually comparing all **13** `allgui` desktop GUI implementations side by side.
 
-![allgui Launcher](../allgui.png)
+![allgui Launcher](assets/allgui.png)
 
 ## Features
 
@@ -22,10 +22,12 @@ A lightweight, pure-Rust desktop launcher (`eframe`/`egui` + `windows-sys`) for 
 ```text
 launcher/
 ├── assets/
+│   ├── allgui.png               # Launcher dashboard preview screenshot
 │   ├── allgui-launcher.ico      # Multi-resolution Windows icon (16, 32, 48, 256 px)
 │   ├── allgui-launcher.png      # 256x256 icon preview
 │   ├── allgui-launcher-64.rgba  # Embedded 64x64 runtime window icon
-│   └── allgui-launcher.rc       # Win32 resource script & version info
+│   ├── allgui-launcher.rc       # Win32 resource script & version info
+│   └── gui.png                  # Frameless popup card preview screenshot
 ├── scripts/
 │   ├── build-release.ps1        # Builds release .exe and creates root shortcut
 │   ├── create-root-shortcut.ps1 # Generates ../allgui Launcher.lnk

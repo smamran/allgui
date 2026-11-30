@@ -8,11 +8,11 @@ Each implementation renders a `492 × 622` px transparent surface containing a `
 
 ### Unified Launcher (`allgui-launcher`)
 
-![allgui Launcher](allgui.png)
+![allgui Launcher](launcher/assets/allgui.png)
 
 ### Frameless Transparent Popup Card
 
-![Frameless transparent popup GUI](gui.png)
+![Frameless transparent popup GUI](launcher/assets/gui.png)
 
 ## Implementations (13 Stacks)
 
