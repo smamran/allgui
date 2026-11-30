@@ -59,11 +59,51 @@ enum {
 #define CGUI_PILL_X         (CGUI_CARD_CENTER_X - CGUI_PILL_W * 0.5f)
 #define CGUI_PILL_Y         (CGUI_CARD_BOTTOM - CGUI_PILL_H * 0.5f)
 
+/* Crimson header lower-band controls (y=78..120, below rings & clear of close) */
+#define CGUI_NAV_BTN_SIZE   26.0f
+#define CGUI_NAV_BTN_Y      87.0f
+#define CGUI_PREV_BTN_X     52.0f
+#define CGUI_MONTH_X        82.0f
+#define CGUI_MONTH_W        134.0f
+#define CGUI_MONTH_Y        82.0f
+#define CGUI_MONTH_H        36.0f
+#define CGUI_NEXT_BTN_X     220.0f
+#define CGUI_YEAR_X         284.0f
+#define CGUI_YEAR_W         120.0f
+#define CGUI_YEAR_Y         80.0f
+#define CGUI_YEAR_H         38.0f
+
+/* Centered watermark logo inside dark card body */
+#define CGUI_LOGO_CENTER_X  246.0f
+#define CGUI_LOGO_CENTER_Y  335.0f
+#define CGUI_LOGO_SIZE      180.0f
+#define CGUI_LOGO_ALPHA     0.12f
+
+/* Monthly calendar grid inside dark card body (x=56..436, y=140..525) */
+#define CGUI_CAL_X          56.0f
+#define CGUI_CAL_W          380.0f
+#define CGUI_CAL_COLS       7
+#define CGUI_CAL_ROWS       6
+#define CGUI_CAL_COL_W      (CGUI_CAL_W / 7.0f)
+#define CGUI_WEEKDAY_Y      144.0f
+#define CGUI_WEEKDAY_H      28.0f
+#define CGUI_GRID_DIVIDER_Y 177.0f
+#define CGUI_GRID_Y         185.0f
+#define CGUI_GRID_ROW_H     56.0f
+#define CGUI_CELL_PILL_W    44.0f
+#define CGUI_CELL_PILL_H    40.0f
+#define CGUI_CELL_PILL_R    12.0f
+
+#define CGUI_GLITTER_DURATION_MS 1800.0f
+
 typedef enum CguiHitZone {
     CGUI_HIT_NONE = 0,
     CGUI_HIT_HEADER,
     CGUI_HIT_CLOSE,
+    CGUI_HIT_PREV_MONTH,
+    CGUI_HIT_NEXT_MONTH,
     CGUI_HIT_PILL,
+    CGUI_HIT_DAY_CELL,
     CGUI_HIT_CONTENT
 } CguiHitZone;
 
@@ -95,6 +135,10 @@ struct CguiState {
     /* Hover / press / drag state */
     bool closeHovered;
     bool closePressed;
+    bool prevHovered;
+    bool prevPressed;
+    bool nextHovered;
+    bool nextPressed;
     bool pillHovered;
     bool pillPressed;
     bool mouseTracked;
@@ -102,6 +146,28 @@ struct CguiState {
     /* Smooth ~140ms hover transition [0.0 .. 1.0] for the pill button */
     float pillHoverAnim;
     ULONGLONG lastAnimTickMs;
+
+    /* Embedded project watermark logo bitmap (owned by window) */
+    GpBitmap *logoBitmap;
+
+    /* Calendar state */
+    int todayYear;
+    int todayMonth;
+    int todayDay;
+    int viewYear;
+    int viewMonth;
+    int selectedYear;
+    int selectedMonth;
+    int selectedDay;
+    bool todayFocused;
+    int hoveredDay;
+    int pressedDay;
+
+    /* Golden glitter animation state */
+    bool glitterActive;
+    ULONGLONG glitterStartTickMs;
+    float glitterElapsedMs;
+    unsigned int glitterSeed;
 
     /* Window dragging state */
     bool dragging;

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod calendar;
 mod geometry;
 mod icon;
 mod presenter;
@@ -20,15 +21,17 @@ use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{CursorIcon, Window, WindowAttributes, WindowId};
 
 use crate::geometry::{
-    hit_test_close_button, hit_test_content, hit_test_header_drag, hit_test_pill_button, Point,
-    UiState, WINDOW_HEIGHT, WINDOW_WIDTH,
+    hit_test_close_button, hit_test_header_drag, hit_test_next_month_button,
+    hit_test_pill_button, hit_test_prev_month_button, Point, UiState, WINDOW_HEIGHT, WINDOW_WIDTH,
 };
 use crate::presenter::Presenter;
 use crate::renderer::render_popup;
 use crate::text::TextRenderer;
 
-/// Frame interval (~120 Hz cap) used only during the ~140ms hover animation.
-const ANIM_FRAME_INTERVAL: Duration = Duration::from_millis(8);
+/// Frame interval (~120 Hz) used during the ~140ms pill hover transition.
+const HOVER_ANIM_INTERVAL: Duration = Duration::from_millis(8);
+/// Frame interval (~60 fps) used during the ~1.8s golden glitter burst.
+const GLITTER_ANIM_INTERVAL: Duration = Duration::from_millis(16);
 
 struct App {
     window: Option<Arc<Window>>,
@@ -65,7 +68,7 @@ impl App {
 
     fn update_cursor_icon(&self) {
         if let Some(window) = &self.window {
-            let icon = if self.ui_state.close_hovered || self.ui_state.pill_hovered {
+            let icon = if self.ui_state.is_pointer_hovered() {
                 CursorIcon::Pointer
             } else {
                 CursorIcon::Default
@@ -113,20 +116,21 @@ impl App {
         }
 
         if self.ui_state.is_animating() {
-            self.next_anim_frame = Some(now + ANIM_FRAME_INTERVAL);
+            let interval = if self.ui_state.glitter_active && !self.ui_state.pill_hovered {
+                GLITTER_ANIM_INTERVAL
+            } else {
+                HOVER_ANIM_INTERVAL
+            };
+            self.next_anim_frame = Some(now + interval);
         } else {
             self.next_anim_frame = None;
         }
     }
 
-    /// Hook invoked when the bottom pill button is clicked.
+    /// Invoked when the bottom `Today` pill button is clicked.
     fn on_pill_clicked(&mut self) {
-        // Ready to hook into calendar navigation (e.g., jump to today).
-    }
-
-    /// Hook invoked when the middle content area (`CONTENT_RECT`) is clicked.
-    fn on_content_clicked(&mut self, _pt: Point) {
-        // Ready for custom interactive cells in `paint_content` / `hit_test_content`.
+        self.ui_state.jump_to_today();
+        self.update_cursor_icon();
     }
 }
 
@@ -201,10 +205,26 @@ impl ApplicationHandler for App {
             }
 
             WindowEvent::KeyboardInput { event, .. } => {
-                if event.state == ElementState::Pressed
-                    && matches!(event.logical_key, Key::Named(NamedKey::Escape))
-                {
-                    event_loop.exit();
+                if event.state == ElementState::Pressed {
+                    match event.logical_key {
+                        Key::Named(NamedKey::Escape) => {
+                            event_loop.exit();
+                        }
+                        Key::Named(NamedKey::ArrowLeft) => {
+                            self.ui_state.navigate_prev_month();
+                            self.request_redraw();
+                        }
+                        Key::Named(NamedKey::ArrowRight) => {
+                            self.ui_state.navigate_next_month();
+                            self.request_redraw();
+                        }
+                        Key::Named(NamedKey::Home) => {
+                            self.last_frame_time = Instant::now();
+                            self.on_pill_clicked();
+                            self.request_redraw();
+                        }
+                        _ => {}
+                    }
                 }
             }
 
@@ -259,19 +279,25 @@ impl ApplicationHandler for App {
                 if hit_test_close_button(pt) {
                     self.ui_state.close_pressed = true;
                     self.request_redraw();
+                } else if hit_test_prev_month_button(pt) {
+                    self.ui_state.prev_pressed = true;
+                    self.request_redraw();
+                } else if hit_test_next_month_button(pt) {
+                    self.ui_state.next_pressed = true;
+                    self.request_redraw();
                 } else if hit_test_pill_button(pt, self.ui_state.pill_pressed) {
                     self.ui_state.pill_pressed = true;
                     self.ui_state.pill_hover_t = 0.0;
                     self.request_redraw();
                 } else if hit_test_header_drag(pt) {
-                    // Never start a drag from the close button (already excluded above).
+                    // Never start a drag from close, `<`, or `>` buttons (already excluded above).
                     if let Some(window) = &self.window {
                         if window.drag_window().is_err() {
                             self.manual_drag_anchor = Some(pt);
                         }
                     }
-                } else if hit_test_content(pt) {
-                    self.on_content_clicked(pt);
+                } else if let Some(day) = self.ui_state.day_at_point(pt) {
+                    self.ui_state.pressed_day = Some(day);
                 }
             }
 
@@ -283,9 +309,16 @@ impl ApplicationHandler for App {
                 self.manual_drag_anchor = None;
 
                 let was_close_pressed = self.ui_state.close_pressed;
+                let was_prev_pressed = self.ui_state.prev_pressed;
+                let was_next_pressed = self.ui_state.next_pressed;
                 let was_pill_pressed = self.ui_state.pill_pressed;
+                let was_pressed_day = self.ui_state.pressed_day;
+
                 self.ui_state.close_pressed = false;
+                self.ui_state.prev_pressed = false;
+                self.ui_state.next_pressed = false;
                 self.ui_state.pill_pressed = false;
+                self.ui_state.pressed_day = None;
 
                 if let Some(pt) = self.ui_state.cursor_pos {
                     self.ui_state.update_hover(Some(pt));
@@ -295,12 +328,26 @@ impl ApplicationHandler for App {
                         event_loop.exit();
                         return;
                     }
-                    if was_pill_pressed && hit_test_pill_button(pt, false) {
+                    if was_prev_pressed && hit_test_prev_month_button(pt) {
+                        self.ui_state.navigate_prev_month();
+                    } else if was_next_pressed && hit_test_next_month_button(pt) {
+                        self.ui_state.navigate_next_month();
+                    } else if was_pill_pressed && hit_test_pill_button(pt, false) {
+                        self.last_frame_time = Instant::now();
                         self.on_pill_clicked();
+                    } else if let Some(day) = was_pressed_day {
+                        if self.ui_state.day_at_point(pt) == Some(day) {
+                            self.ui_state.select_day(day);
+                        }
                     }
                 }
 
-                if was_close_pressed || was_pill_pressed {
+                if was_close_pressed
+                    || was_prev_pressed
+                    || was_next_pressed
+                    || was_pill_pressed
+                    || was_pressed_day.is_some()
+                {
                     self.last_frame_time = Instant::now();
                     self.request_redraw();
                 }

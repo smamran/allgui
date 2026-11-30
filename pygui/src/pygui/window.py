@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 import ctypes
+import datetime
 import time
 import uuid
 from ctypes import wintypes
 from typing import Callable
 
+from .calendar_model import (
+    first_sunday_col_and_days,
+    generate_glitter_particles,
+    local_today,
+    step_month,
+)
 from .config import PopupConfig
 from .geometry import (
     content_rect,
     hit_test_close,
+    hit_test_day_cell,
     hit_test_header_drag,
+    hit_test_next_month,
     hit_test_pill,
+    hit_test_prev_month,
 )
 from .renderer import (
     ContentPainter,
@@ -35,10 +45,9 @@ from .win32 import (
     IDC_HAND,
     LPARAM,
     LRESULT,
-    SM_CXSCREEN,
-    SM_CYSCREEN,
     SW_SHOWNORMAL,
     SWP_NOACTIVATE,
+    SWP_NOMOVE,
     SWP_NOSIZE,
     SWP_NOZORDER,
     TME_LEAVE,
@@ -47,6 +56,7 @@ from .win32 import (
     VK_ESCAPE,
     WM_CAPTURECHANGED,
     WM_DESTROY,
+    WM_DPICHANGED,
     WM_ERASEBKGND,
     WM_KEYDOWN,
     WM_LBUTTONDOWN,
@@ -68,6 +78,9 @@ from .win32 import (
     GdiplusSession,
     PremultipliedDIBSurface,
     enable_dpi_awareness,
+    get_monitor_work_area,
+    get_system_dpi,
+    get_window_dpi,
     kernel32,
     signed_hiword,
     signed_loword,
@@ -75,6 +88,7 @@ from .win32 import (
 )
 
 TIMER_HOVER_ANIM = 1
+TIMER_GLITTER_ANIM = 2
 _HWND_REGISTRY: dict[int, "LayeredPopupWindow"] = {}
 
 
@@ -96,14 +110,23 @@ class LayeredPopupWindow:
         content_delegate: PopupContentDelegate | None = None,
         paint_content_fn: ContentPainter | None = None,
         quit_on_destroy: bool = True,
+        today_provider: Callable[[], datetime.date] = local_today,
     ) -> None:
         self.config = config or PopupConfig()
         self.on_pill_click = on_pill_click
         self.on_close = on_close
         self.content_delegate = content_delegate
         self.quit_on_destroy = quit_on_destroy
+        self._today_provider = today_provider
 
-        self.state = PopupRenderState()
+        today = self._today_provider()
+        self.state = PopupRenderState(
+            display_year=today.year,
+            display_month=today.month,
+            today_date=today,
+            selected_date=today,
+            glitter_duration_s=max(0.2, self.config.glitter_duration_ms / 1000.0),
+        )
         self.renderer = PopupRenderer(
             self.config,
             content_delegate=content_delegate,
@@ -123,10 +146,19 @@ class LayeredPopupWindow:
         self._drag_start_cursor = (0, 0)
         self._drag_start_win = (0, 0)
         self._pressed_target: str | None = None
+        self._pressed_day: int | None = None
 
         self._hover_timer_active = False
         self._last_anim_time = 0.0
-        self._last_cursor_client = (-1, -1)
+        self._glitter_timer_active = False
+        self._glitter_start_time = 0.0
+        self._glitter_burst_id = 0
+        self._last_cursor_client: tuple[float, float] = (-1.0, -1.0)
+
+        self._dpi: int = 96
+        self._scale: float = 1.0
+        self._phys_width: int = self.config.layout.window_width
+        self._phys_height: int = self.config.layout.window_height
 
     @property
     def hwnd(self) -> wintypes.HWND | None:
@@ -136,6 +168,34 @@ class LayeredPopupWindow:
     def is_open(self) -> bool:
         return self._hwnd is not None
 
+    @property
+    def dpi(self) -> int:
+        return self._dpi
+
+    @property
+    def scale(self) -> float:
+        return self._scale
+
+    @property
+    def physical_size(self) -> tuple[int, int]:
+        return (self._phys_width, self._phys_height)
+
+    def _update_dpi_metrics(self, dpi: int) -> None:
+        layout = self.config.layout
+        valid_dpi = int(dpi) if dpi and dpi > 0 else 96
+        scale = valid_dpi / 96.0
+        self._dpi = valid_dpi
+        self._scale = scale
+        self._phys_width = round(layout.window_width * scale)
+        self._phys_height = round(layout.window_height * scale)
+
+    def _to_logical_point(self, lparam: int) -> tuple[float, float]:
+        scale = self._scale if self._scale > 0.0 else 1.0
+        return (
+            float(signed_loword(lparam)) / scale,
+            float(signed_hiword(lparam)) / scale,
+        )
+
     def create(self, x: int | None = None, y: int | None = None, show: bool = True) -> None:
         """Initialize GDI+, create the layered window, render, and optionally show it."""
         if self._hwnd is not None:
@@ -144,18 +204,22 @@ class LayeredPopupWindow:
         enable_dpi_awareness()
         self._gdiplus = GdiplusSession()
 
-        layout = self.config.layout
-        width = layout.window_width
-        height = layout.window_height
+        dpi = get_system_dpi()
+        self._update_dpi_metrics(dpi)
+        phys_w = self._phys_width
+        phys_h = self._phys_height
 
-        if x is None:
-            screen_w = user32.GetSystemMetrics(SM_CXSCREEN)
-            x = (screen_w - width) // 2
-        if y is None:
-            screen_h = user32.GetSystemMetrics(SM_CYSCREEN)
-            y = (screen_h - height) // 2
+        auto_center_x = x is None
+        auto_center_y = y is None
+        if auto_center_x or auto_center_y:
+            work_left, work_top, work_right, work_bottom = get_monitor_work_area(None)
+            work_w = work_right - work_left
+            work_h = work_bottom - work_top
+            if auto_center_x:
+                x = work_left + (work_w - phys_w) // 2
+            if auto_center_y:
+                y = work_top + (work_h - phys_h) // 2
 
-        self._surface = PremultipliedDIBSurface.create(width, height)
         self._hinstance = kernel32.GetModuleHandleW(None)
         self._class_name = f"PyGUIPopup_{uuid.uuid4().hex[:10]}"
 
@@ -191,8 +255,8 @@ class LayeredPopupWindow:
             WS_POPUP,
             x,
             y,
-            width,
-            height,
+            phys_w,
+            phys_h,
             None,
             None,
             self._hinstance,
@@ -205,6 +269,24 @@ class LayeredPopupWindow:
         self._hwnd = hwnd
         _HWND_REGISTRY[int(hwnd)] = self
 
+        actual_dpi = get_window_dpi(hwnd)
+        if actual_dpi != self._dpi:
+            self._update_dpi_metrics(actual_dpi)
+            phys_w = self._phys_width
+            phys_h = self._phys_height
+            if auto_center_x or auto_center_y:
+                work_left, work_top, work_right, work_bottom = get_monitor_work_area(hwnd)
+                work_w = work_right - work_left
+                work_h = work_bottom - work_top
+                if auto_center_x:
+                    x = work_left + (work_w - phys_w) // 2
+                if auto_center_y:
+                    y = work_top + (work_h - phys_h) // 2
+                user32.SetWindowPos(hwnd, None, x, y, phys_w, phys_h, SWP_NOZORDER | SWP_NOACTIVATE)
+            else:
+                user32.SetWindowPos(hwnd, None, 0, 0, phys_w, phys_h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+
+        self._surface = PremultipliedDIBSurface.create(phys_w, phys_h)
         self._apply_window_icons(hwnd)
         self.render_and_present()
 
@@ -229,10 +311,9 @@ class LayeredPopupWindow:
         if self._surface is None or self._hwnd is None:
             return
 
-        self.renderer.render(self._surface, self.state)
+        self.renderer.render(self._surface, self.state, scale=self._scale)
 
-        layout = self.config.layout
-        size = wintypes.SIZE(layout.window_width, layout.window_height)
+        size = wintypes.SIZE(self._phys_width, self._phys_height)
         src_pt = wintypes.POINT(0, 0)
         blend = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
 
@@ -311,12 +392,81 @@ class LayeredPopupWindow:
 
         self.render_and_present()
 
+    def _start_glitter_anim(self) -> None:
+        self._glitter_start_time = time.perf_counter()
+        if not self._glitter_timer_active and self._hwnd is not None:
+            user32.SetTimer(self._hwnd, TIMER_GLITTER_ANIM, 16, None)
+            self._glitter_timer_active = True
+
+    def _stop_glitter_anim(self) -> None:
+        if self._glitter_timer_active and self._hwnd is not None:
+            user32.KillTimer(self._hwnd, TIMER_GLITTER_ANIM)
+            self._glitter_timer_active = False
+
+    def _step_glitter_anim(self) -> None:
+        elapsed = max(0.0, time.perf_counter() - self._glitter_start_time)
+        self.advance_glitter(elapsed)
+
+    def advance_glitter(self, elapsed_s: float) -> None:
+        """Advance the Today glitter burst to elapsed_s and stop cleanly once faded out."""
+        duration = max(0.2, self.state.glitter_duration_s)
+        if elapsed_s >= duration:
+            self.state.glitter_elapsed_s = duration
+            self.state.glitter_active = False
+            self._stop_glitter_anim()
+        else:
+            self.state.glitter_elapsed_s = max(0.0, elapsed_s)
+        self.render_and_present()
+
+    def navigate_month(self, delta: int) -> None:
+        """Shift the displayed calendar month by delta, wrapping across years."""
+        new_year, new_month = step_month(self.state.display_year, self.state.display_month, delta)
+        self.state.display_year = new_year
+        self.state.display_month = new_month
+        self.state.hovered_day = self._day_at_point(*self._last_cursor_client)
+        if self.state.glitter_active and (
+            new_year != self.state.today_date.year or new_month != self.state.today_date.month
+        ):
+            self.state.glitter_active = False
+            self._stop_glitter_anim()
+        self.render_and_present()
+
+    def jump_to_today(self) -> None:
+        """Jump to the current local month/year, focus today, and trigger the golden glitter burst."""
+        today = self._today_provider()
+        self.state.today_date = today
+        self.state.display_year = today.year
+        self.state.display_month = today.month
+        self.state.selected_date = today
+        self._glitter_burst_id += 1
+        self.state.glitter_duration_s = max(0.2, self.config.glitter_duration_ms / 1000.0)
+        self.state.glitter_elapsed_s = 0.0
+        self.state.glitter_particles = generate_glitter_particles(self._glitter_burst_id)
+        self.state.glitter_active = True
+        self._start_glitter_anim()
+        self.render_and_present()
+
+    def _day_at_point(self, x: float, y: float) -> int | None:
+        if self.renderer.uses_custom_content or x < 0 or y < 0:
+            return None
+        rc = hit_test_day_cell(x, y, self.config.layout)
+        if rc is None:
+            return None
+        first_col, days_in_month = first_sunday_col_and_days(self.state.display_year, self.state.display_month)
+        day = rc[0] * 7 + rc[1] - first_col + 1
+        return day if 1 <= day <= days_in_month else None
+
     def _hit_test_interactive(self, x: float, y: float) -> bool:
         layout = self.config.layout
         if hit_test_close(x, y, layout):
             return True
         if hit_test_pill(x, y, layout, pressed=self.state.pill_pressed):
             return True
+        if not self.renderer.uses_custom_content:
+            if hit_test_prev_month(x, y, layout) or hit_test_next_month(x, y, layout):
+                return True
+            if self._day_at_point(x, y) is not None:
+                return True
         if self.content_delegate is not None:
             if self.content_delegate.hit_test_content(x, y, content_rect(layout)):
                 return True
@@ -333,9 +483,8 @@ class LayeredPopupWindow:
                 return 1
 
         if msg == WM_MOUSEMOVE:
-            x = float(signed_loword(lparam))
-            y = float(signed_hiword(lparam))
-            self._last_cursor_client = (int(x), int(y))
+            x, y = self._to_logical_point(lparam)
+            self._last_cursor_client = (x, y)
 
             if not self._tracking_leave:
                 tme = TRACKMOUSEEVENT(ctypes.sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0)
@@ -363,41 +512,64 @@ class LayeredPopupWindow:
 
         if msg == WM_MOUSELEAVE:
             self._tracking_leave = False
-            self._last_cursor_client = (-1, -1)
+            self._last_cursor_client = (-1.0, -1.0)
             if self._pressed_target is None and not self._dragging:
-                changed = self.state.close_hovered or self.state.pill_hovered
+                changed = (
+                    self.state.close_hovered
+                    or self.state.pill_hovered
+                    or self.state.prev_hovered
+                    or self.state.next_hovered
+                    or self.state.hovered_day is not None
+                )
                 self.state.close_hovered = False
                 self.state.pill_hovered = False
+                self.state.prev_hovered = False
+                self.state.next_hovered = False
+                self.state.hovered_day = None
                 self._start_hover_anim()
                 if changed:
                     self.render_and_present()
             return 0
 
         if msg == WM_LBUTTONDOWN:
-            x = float(signed_loword(lparam))
-            y = float(signed_hiword(lparam))
+            x, y = self._to_logical_point(lparam)
             self._handle_lbutton_down(hwnd, x, y)
             return 0
 
         if msg == WM_LBUTTONUP:
-            x = float(signed_loword(lparam))
-            y = float(signed_hiword(lparam))
+            x, y = self._to_logical_point(lparam)
             self._handle_lbutton_up(x, y)
+            return 0
+
+        if msg == WM_DPICHANGED:
+            self._handle_dpi_changed(hwnd, wparam, lparam)
             return 0
 
         if msg == WM_CAPTURECHANGED:
             self._dragging = False
             self._pressed_target = None
-            changed = self.state.close_pressed or self.state.pill_pressed
+            self._pressed_day = None
+            changed = (
+                self.state.close_pressed
+                or self.state.pill_pressed
+                or self.state.prev_pressed
+                or self.state.next_pressed
+            )
             self.state.close_pressed = False
             self.state.pill_pressed = False
+            self.state.prev_pressed = False
+            self.state.next_pressed = False
             if changed:
                 self.render_and_present()
             return 0
 
-        if msg == WM_TIMER and wparam == TIMER_HOVER_ANIM:
-            self._step_hover_anim()
-            return 0
+        if msg == WM_TIMER:
+            if wparam == TIMER_HOVER_ANIM:
+                self._step_hover_anim()
+                return 0
+            if wparam == TIMER_GLITTER_ANIM:
+                self._step_glitter_anim()
+                return 0
 
         if msg in (WM_KEYDOWN, WM_SYSKEYDOWN):
             if wparam == VK_ESCAPE:
@@ -406,6 +578,7 @@ class LayeredPopupWindow:
 
         if msg == WM_DESTROY:
             self._stop_hover_anim()
+            self._stop_glitter_anim()
             if self.on_close is not None:
                 self.on_close(self)
             self._cleanup_resources()
@@ -423,6 +596,54 @@ class LayeredPopupWindow:
 
         return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
 
+    def _handle_dpi_changed(self, hwnd: wintypes.HWND, wparam: WPARAM, lparam: LPARAM) -> None:
+        new_dpi = int(wparam & 0xFFFF)
+        if new_dpi <= 0:
+            new_dpi = get_window_dpi(hwnd)
+
+        old_rect = wintypes.RECT()
+        has_old_rect = bool(user32.GetWindowRect(hwnd, ctypes.byref(old_rect)))
+
+        self._update_dpi_metrics(new_dpi)
+        phys_w = self._phys_width
+        phys_h = self._phys_height
+
+        if self._surface is None or self._surface.width != phys_w or self._surface.height != phys_h:
+            if self._surface is not None:
+                self._surface.dispose()
+                self._surface = None
+            self._surface = PremultipliedDIBSurface.create(phys_w, phys_h)
+
+        if lparam:
+            suggested = ctypes.cast(lparam, ctypes.POINTER(wintypes.RECT)).contents
+            new_x = int(suggested.left)
+            new_y = int(suggested.top)
+            if self._dragging and has_old_rect:
+                dx = new_x - int(old_rect.left)
+                dy = new_y - int(old_rect.top)
+                self._drag_start_win = (self._drag_start_win[0] + dx, self._drag_start_win[1] + dy)
+            user32.SetWindowPos(
+                hwnd,
+                None,
+                new_x,
+                new_y,
+                phys_w,
+                phys_h,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        else:
+            user32.SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                phys_w,
+                phys_h,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+
+        self.render_and_present()
+
     def _handle_pointer_move(self, x: float, y: float) -> None:
         layout = self.config.layout
         in_close = hit_test_close(x, y, layout)
@@ -430,11 +651,21 @@ class LayeredPopupWindow:
         if self._pressed_target == "pill":
             in_pill = in_pill or hit_test_pill(x, y, layout, pressed=False)
 
+        use_cal = not self.renderer.uses_custom_content
+        in_prev = hit_test_prev_month(x, y, layout) if use_cal else False
+        in_next = hit_test_next_month(x, y, layout) if use_cal else False
+        day_hover = self._day_at_point(x, y) if use_cal else None
+
         prev = (
             self.state.close_hovered,
             self.state.close_pressed,
             self.state.pill_hovered,
             self.state.pill_pressed,
+            self.state.prev_hovered,
+            self.state.prev_pressed,
+            self.state.next_hovered,
+            self.state.next_pressed,
+            self.state.hovered_day,
         )
 
         if self._pressed_target == "close":
@@ -443,15 +674,31 @@ class LayeredPopupWindow:
         elif self._pressed_target == "pill":
             self.state.pill_pressed = in_pill
             self.state.pill_hovered = in_pill
+        elif self._pressed_target == "prev":
+            self.state.prev_pressed = in_prev
+            self.state.prev_hovered = in_prev
+        elif self._pressed_target == "next":
+            self.state.next_pressed = in_next
+            self.state.next_hovered = in_next
+        elif self._pressed_target == "day":
+            self.state.hovered_day = day_hover
         else:
             self.state.close_hovered = in_close
             self.state.pill_hovered = in_pill
+            self.state.prev_hovered = in_prev
+            self.state.next_hovered = in_next
+            self.state.hovered_day = day_hover
 
         curr = (
             self.state.close_hovered,
             self.state.close_pressed,
             self.state.pill_hovered,
             self.state.pill_pressed,
+            self.state.prev_hovered,
+            self.state.prev_pressed,
+            self.state.next_hovered,
+            self.state.next_pressed,
+            self.state.hovered_day,
         )
         if curr != prev:
             self._start_hover_anim()
@@ -476,6 +723,32 @@ class LayeredPopupWindow:
             self.render_and_present()
             return
 
+        if not self.renderer.uses_custom_content:
+            if hit_test_prev_month(x, y, layout):
+                self._pressed_target = "prev"
+                self.state.prev_pressed = True
+                self.state.prev_hovered = True
+                user32.SetCapture(hwnd)
+                self.render_and_present()
+                return
+
+            if hit_test_next_month(x, y, layout):
+                self._pressed_target = "next"
+                self.state.next_pressed = True
+                self.state.next_hovered = True
+                user32.SetCapture(hwnd)
+                self.render_and_present()
+                return
+
+            day = self._day_at_point(x, y)
+            if day is not None:
+                self._pressed_target = "day"
+                self._pressed_day = day
+                self.state.hovered_day = day
+                user32.SetCapture(hwnd)
+                self.render_and_present()
+                return
+
         if hit_test_header_drag(x, y, layout):
             cur = wintypes.POINT()
             rect = wintypes.RECT()
@@ -496,7 +769,9 @@ class LayeredPopupWindow:
             return
 
         target = self._pressed_target
+        pressed_day = self._pressed_day
         self._pressed_target = None
+        self._pressed_day = None
         user32.ReleaseCapture()
 
         layout = self.config.layout
@@ -510,16 +785,52 @@ class LayeredPopupWindow:
             self.render_and_present()
             return
 
+        if target == "prev":
+            was_inside = hit_test_prev_month(x, y, layout)
+            self.state.prev_pressed = False
+            self.state.prev_hovered = was_inside
+            if was_inside:
+                self.navigate_month(-1)
+            else:
+                self.render_and_present()
+            return
+
+        if target == "next":
+            was_inside = hit_test_next_month(x, y, layout)
+            self.state.next_pressed = False
+            self.state.next_hovered = was_inside
+            if was_inside:
+                self.navigate_month(1)
+            else:
+                self.render_and_present()
+            return
+
+        if target == "day":
+            day = self._day_at_point(x, y)
+            self.state.hovered_day = day
+            if day is not None and day == pressed_day:
+                self.state.selected_date = datetime.date(self.state.display_year, self.state.display_month, day)
+            self.render_and_present()
+            return
+
         if target == "pill":
             was_inside = hit_test_pill(x, y, layout, pressed=True) or hit_test_pill(x, y, layout, pressed=False)
             self.state.pill_pressed = False
             self.state.pill_hovered = was_inside
             self._start_hover_anim()
-            self.render_and_present()
-            if was_inside and self.on_pill_click is not None:
-                self.on_pill_click(self)
+            if was_inside:
+                if not self.renderer.uses_custom_content:
+                    self.jump_to_today()
+                else:
+                    self.render_and_present()
+                if self.on_pill_click is not None:
+                    self.on_pill_click(self)
+            else:
+                self.render_and_present()
 
     def _cleanup_resources(self) -> None:
+        self.renderer.dispose()
+
         for hicon in self._icons:
             user32.DestroyIcon(hicon)
         self._icons.clear()

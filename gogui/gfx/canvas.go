@@ -263,25 +263,65 @@ func RadialGradient(cx, cy, radius float64, stops []Stop) PaintFunc {
 	}
 }
 
+// LinearGradient returns a linear gradient PaintFunc along the vector (x0, y0) -> (x1, y1).
+func LinearGradient(x0, y0, x1, y1 float64, stops []Stop) PaintFunc {
+	vx := x1 - x0
+	vy := y1 - y0
+	lenSq := vx*vx + vy*vy
+	return func(px, py float64) Color {
+		if lenSq <= 0 {
+			return SampleGradient(stops, 0)
+		}
+		return SampleGradient(stops, ((px-x0)*vx+(py-y0)*vy)/lenSq)
+	}
+}
+
 // Canvas is a floating-point premultiplied RGBA surface for zero-banding anti-aliased rendering.
 type Canvas struct {
 	Width  int
 	Height int
+	Scale  float64   // Display scale factor (1.0 = 96 DPI); logical drawing coords are multiplied by Scale.
 	buf    []float64 // Premultiplied RGBA floats, 4 per pixel.
 }
 
-// NewCanvas allocates a new Canvas of size width x height.
+// NewCanvas allocates a new Canvas of size width x height at 1.0x scale (96 DPI).
 func NewCanvas(width, height int) *Canvas {
+	return NewScaledCanvas(width, height, 1.0)
+}
+
+// NewScaledCanvas allocates a new Canvas of physical size width x height with logical-to-physical scale.
+func NewScaledCanvas(width, height int, scale float64) *Canvas {
+	if scale <= 0 {
+		scale = 1.0
+	}
 	return &Canvas{
 		Width:  width,
 		Height: height,
+		Scale:  scale,
 		buf:    make([]float64, width*height*4),
 	}
+}
+
+// EffectiveScale returns the active scale factor, defaulting to 1.0 if unset.
+func (c *Canvas) EffectiveScale() float64 {
+	if c == nil || c.Scale <= 0 {
+		return 1.0
+	}
+	return c.Scale
 }
 
 // Clear resets all pixels to fully transparent black.
 func (c *Canvas) Clear() {
 	clear(c.buf)
+}
+
+// CopyFrom copies pixel contents and scale from src into c when dimensions match.
+func (c *Canvas) CopyFrom(src *Canvas) {
+	if src == nil || src.Width != c.Width || src.Height != c.Height {
+		return
+	}
+	copy(c.buf, src.buf)
+	c.Scale = src.Scale
 }
 
 // BlendPixel composites straight-alpha color col with coverage cov over pixel (x, y) using Porter-Duff Over.
@@ -309,10 +349,12 @@ func (c *Canvas) BlendPixel(x, y int, col Color, cov float64) {
 }
 
 func (c *Canvas) pixelBounds(r Rect, margin float64) (x0, y0, x1, y1 int) {
-	x0 = int(math.Floor(r.X - margin))
-	y0 = int(math.Floor(r.Y - margin))
-	x1 = int(math.Ceil(r.Right() + margin))
-	y1 = int(math.Ceil(r.Bottom() + margin))
+	s := c.EffectiveScale()
+	pm := margin*s + 1.0
+	x0 = int(math.Floor(r.X*s - pm))
+	y0 = int(math.Floor(r.Y*s - pm))
+	x1 = int(math.Ceil(r.Right()*s + pm))
+	y1 = int(math.Ceil(r.Bottom()*s + pm))
 	if x0 < 0 {
 		x0 = 0
 	}
@@ -328,19 +370,21 @@ func (c *Canvas) pixelBounds(r Rect, margin float64) (x0, y0, x1, y1 int) {
 	return x0, y0, x1, y1
 }
 
-// FillSDF fills any SDF within bounds r using paint and optional clip SDF.
+// FillSDF fills any SDF within logical bounds using paint and optional clip SDF.
 func (c *Canvas) FillSDF(bounds Rect, sdf SDF, clip SDF, paint PaintFunc) {
+	s := c.EffectiveScale()
+	invS := 1.0 / s
 	x0, y0, x1, y1 := c.pixelBounds(bounds, 2.0)
 	for y := y0; y <= y1; y++ {
-		py := float64(y) + 0.5
+		py := (float64(y) + 0.5) * invS
 		for x := x0; x <= x1; x++ {
-			px := float64(x) + 0.5
-			cov := FillCoverage(sdf(px, py))
+			px := (float64(x) + 0.5) * invS
+			cov := FillCoverage(sdf(px, py) * s)
 			if cov <= 0 {
 				continue
 			}
 			if clip != nil {
-				clipCov := FillCoverage(clip(px, py))
+				clipCov := FillCoverage(clip(px, py) * s)
 				if clipCov <= 0 {
 					continue
 				}
@@ -351,19 +395,22 @@ func (c *Canvas) FillSDF(bounds Rect, sdf SDF, clip SDF, paint PaintFunc) {
 	}
 }
 
-// StrokeSDF strokes any SDF boundary within bounds r using stroke width, paint, and optional clip SDF.
+// StrokeSDF strokes any SDF boundary within logical bounds using stroke width, paint, and optional clip SDF.
 func (c *Canvas) StrokeSDF(bounds Rect, sdf SDF, width float64, clip SDF, paint PaintFunc) {
+	s := c.EffectiveScale()
+	invS := 1.0 / s
+	physW := width * s
 	x0, y0, x1, y1 := c.pixelBounds(bounds, width*0.5+2.0)
 	for y := y0; y <= y1; y++ {
-		py := float64(y) + 0.5
+		py := (float64(y) + 0.5) * invS
 		for x := x0; x <= x1; x++ {
-			px := float64(x) + 0.5
-			cov := StrokeCoverage(sdf(px, py), width)
+			px := (float64(x) + 0.5) * invS
+			cov := StrokeCoverage(sdf(px, py)*s, physW)
 			if cov <= 0 {
 				continue
 			}
 			if clip != nil {
-				clipCov := FillCoverage(clip(px, py))
+				clipCov := FillCoverage(clip(px, py) * s)
 				if clipCov <= 0 {
 					continue
 				}
@@ -437,27 +484,211 @@ func (c *Canvas) StrokeCrossX(r Rect, strokeWidth float64, col Color) {
 	c.FillSDF(r.Expand(-hw, -hw, hw, hw), sdf, nil, Solid(col))
 }
 
+// StrokeChevron draws an anti-aliased left (dir < 0) or right (dir >= 0) chevron centered at (cx, cy) in a single SDF pass.
+func (c *Canvas) StrokeChevron(cx, cy, halfW, halfH, strokeWidth float64, dir int, col Color) {
+	tipX := cx + halfW
+	endX := cx - halfW
+	if dir < 0 {
+		tipX = cx - halfW
+		endX = cx + halfW
+	}
+	hw := strokeWidth * 0.5
+	sdf := func(px, py float64) float64 {
+		d1 := SegmentDist(px, py, endX, cy-halfH, tipX, cy)
+		d2 := SegmentDist(px, py, tipX, cy, endX, cy+halfH)
+		return math.Min(d1, d2) - hw
+	}
+	bounds := Rect{X: cx - halfW - hw, Y: cy - halfH - hw, W: (halfW + hw) * 2, H: (halfH + hw) * 2}
+	c.FillSDF(bounds, sdf, nil, Solid(col))
+}
+
+// FillSparkleStar draws an anti-aliased 4-point star sparkle centered at (cx, cy) rotated by angleRad.
+func (c *Canvas) FillSparkleStar(cx, cy, outerR, innerR, angleRad float64, col Color) {
+	if outerR <= 0 || col.A <= 0 {
+		return
+	}
+	w := ClampRange(innerR, 0.05, outerR*0.49)
+	cosA := math.Cos(-angleRad)
+	sinA := math.Sin(-angleRad)
+	sdf := func(px, py float64) float64 {
+		dx := px - cx
+		dy := py - cy
+		lx := dx*cosA - dy*sinA
+		ly := dx*sinA + dy*cosA
+		ax := math.Abs(lx)
+		ay := math.Abs(ly)
+		d := math.Min(
+			SegmentDist(ax, ay, outerR, 0, w, w),
+			SegmentDist(ax, ay, w, w, 0, outerR),
+		)
+		if w*ax+(outerR-w)*ay < outerR*w || (outerR-w)*ax+w*ay < outerR*w {
+			return -d
+		}
+		return d
+	}
+	bounds := Rect{X: cx - outerR, Y: cy - outerR, W: outerR * 2, H: outerR * 2}
+	c.FillSDF(bounds, sdf, nil, Solid(col))
+}
+
+// Sprite holds a pre-scaled premultiplied RGBA image for fast repeated compositing.
+type Sprite struct {
+	Width  int
+	Height int
+	buf    []float64 // Premultiplied RGBA floats, 4 per pixel.
+}
+
+// NewSpriteScaled bilinearly resamples src into a premultiplied Sprite of size dstW x dstH.
+func NewSpriteScaled(src image.Image, dstW, dstH int) *Sprite {
+	if src == nil || dstW <= 0 || dstH <= 0 {
+		return nil
+	}
+	b := src.Bounds()
+	sw, sh := b.Dx(), b.Dy()
+	if sw <= 0 || sh <= 0 {
+		return nil
+	}
+	srcBuf := make([]float64, sw*sh*4)
+	for sy := 0; sy < sh; sy++ {
+		for sx := 0; sx < sw; sx++ {
+			r, g, bl, a := src.At(b.Min.X+sx, b.Min.Y+sy).RGBA()
+			i := (sy*sw + sx) * 4
+			srcBuf[i+0] = float64(r) / 65535.0
+			srcBuf[i+1] = float64(g) / 65535.0
+			srcBuf[i+2] = float64(bl) / 65535.0
+			srcBuf[i+3] = float64(a) / 65535.0
+		}
+	}
+
+	dstBuf := make([]float64, dstW*dstH*4)
+	sample := func(x, y int) (r, g, bl, a float64) {
+		i := (y*sw + x) * 4
+		return srcBuf[i+0], srcBuf[i+1], srcBuf[i+2], srcBuf[i+3]
+	}
+
+	for dy := 0; dy < dstH; dy++ {
+		fy := (float64(dy)+0.5)*float64(sh)/float64(dstH) - 0.5
+		y0 := int(math.Floor(fy))
+		ty := fy - float64(y0)
+		if y0 < 0 {
+			y0, ty = 0, 0
+		} else if y0 >= sh-1 {
+			y0, ty = sh-1, 0
+		}
+		y1 := y0 + 1
+		if y1 >= sh {
+			y1 = sh - 1
+		}
+
+		for dx := 0; dx < dstW; dx++ {
+			fx := (float64(dx)+0.5)*float64(sw)/float64(dstW) - 0.5
+			x0 := int(math.Floor(fx))
+			tx := fx - float64(x0)
+			if x0 < 0 {
+				x0, tx = 0, 0
+			} else if x0 >= sw-1 {
+				x0, tx = sw-1, 0
+			}
+			x1 := x0 + 1
+			if x1 >= sw {
+				x1 = sw - 1
+			}
+
+			r00, g00, b00, a00 := sample(x0, y0)
+			r10, g10, b10, a10 := sample(x1, y0)
+			r01, g01, b01, a01 := sample(x0, y1)
+			r11, g11, b11, a11 := sample(x1, y1)
+
+			w00 := (1 - tx) * (1 - ty)
+			w10 := tx * (1 - ty)
+			w01 := (1 - tx) * ty
+			w11 := tx * ty
+
+			di := (dy*dstW + dx) * 4
+			dstBuf[di+0] = r00*w00 + r10*w10 + r01*w01 + r11*w11
+			dstBuf[di+1] = g00*w00 + g10*w10 + g01*w01 + g11*w11
+			dstBuf[di+2] = b00*w00 + b10*w10 + b01*w01 + b11*w11
+			dstBuf[di+3] = a00*w00 + a10*w10 + a01*w01 + a11*w11
+		}
+	}
+	return &Sprite{Width: dstW, Height: dstH, buf: dstBuf}
+}
+
+// DrawSprite composites s at top-left (dx, dy) scaled by opacity alpha in [0, 1].
+func (c *Canvas) DrawSprite(dx, dy int, s *Sprite, alpha float64) {
+	if s == nil {
+		return
+	}
+	alpha = Clamp01(alpha)
+	if alpha <= 0 {
+		return
+	}
+	for sy := 0; sy < s.Height; sy++ {
+		py := dy + sy
+		if py < 0 || py >= c.Height {
+			continue
+		}
+		for sx := 0; sx < s.Width; sx++ {
+			px := dx + sx
+			if px < 0 || px >= c.Width {
+				continue
+			}
+			si := (sy*s.Width + sx) * 4
+			sa := s.buf[si+3] * alpha
+			if sa <= 0 {
+				continue
+			}
+			sr := s.buf[si+0] * alpha
+			sg := s.buf[si+1] * alpha
+			sb := s.buf[si+2] * alpha
+			inv := 1.0 - sa
+			di := (py*c.Width + px) * 4
+			c.buf[di+0] = sr + c.buf[di+0]*inv
+			c.buf[di+1] = sg + c.buf[di+1]*inv
+			c.buf[di+2] = sb + c.buf[di+2]*inv
+			c.buf[di+3] = sa + c.buf[di+3]*inv
+		}
+	}
+}
+
 // DrawTextCentered renders text centered inside rect r using face and straight-alpha color col.
 func (c *Canvas) DrawTextCentered(r Rect, face font.Face, text string, col Color) {
+	c.drawTextAligned(r, face, text, col, 0.5)
+}
+
+// DrawTextLeft renders text left-aligned (vertically centered) inside rect r.
+func (c *Canvas) DrawTextLeft(r Rect, face font.Face, text string, col Color) {
+	c.drawTextAligned(r, face, text, col, 0.0)
+}
+
+// DrawTextRight renders text right-aligned (vertically centered) inside rect r.
+func (c *Canvas) DrawTextRight(r Rect, face font.Face, text string, col Color) {
+	c.drawTextAligned(r, face, text, col, 1.0)
+}
+
+func (c *Canvas) drawTextAligned(r Rect, face font.Face, text string, col Color, alignX float64) {
 	if face == nil || text == "" {
 		return
 	}
+	s := c.EffectiveScale()
+	physR := Rect{X: r.X * s, Y: r.Y * s, W: r.W * s, H: r.H * s}
+
 	bounds, _ := font.BoundString(face, text)
 	minX := float64(bounds.Min.X) / 64.0
 	maxX := float64(bounds.Max.X) / 64.0
 	minY := float64(bounds.Min.Y) / 64.0
 	maxY := float64(bounds.Max.Y) / 64.0
+	textW := maxX - minX
 
-	// Horizontally center by inked glyph bounds; vertically center using cap height when available
+	// Align horizontally by inked glyph bounds; vertically center using cap height when available
 	// so mixed-case labels with descenders (like "Today") appear optically centered.
-	dotX := r.CenterX() - (minX+maxX)*0.5
+	dotX := physR.X + (physR.W-textW)*Clamp01(alignX) - minX
 	metrics := face.Metrics()
 	capH := float64(metrics.CapHeight) / 64.0
 	var dotY float64
 	if capH > 0 {
-		dotY = r.CenterY() + capH*0.5
+		dotY = physR.CenterY() + capH*0.5
 	} else {
-		dotY = r.CenterY() - (minY+maxY)*0.5
+		dotY = physR.CenterY() - (minY+maxY)*0.5
 	}
 
 	dot := fixed.Point26_6{

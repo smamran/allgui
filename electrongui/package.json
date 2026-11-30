@@ -31,6 +31,7 @@
       "dist/**/*",
       "assets/icon.ico",
       "assets/icon.png",
+      "assets/electrongui.png",
       "package.json",
       "!dist-scripts/**",
       "!scripts/**",

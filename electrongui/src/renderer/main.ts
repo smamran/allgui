@@ -1,13 +1,28 @@
 import {
+  buildMonthCells,
+  createGlitterBurst,
+  findCellByDay,
+  getLocalToday,
+  stepMonth,
+} from './calendar';
+import {
   PopupRenderState,
+  hitTestCalendarDay,
   hitTestCloseButton,
-  hitTestContent,
   hitTestHeaderDrag,
+  hitTestNextMonthButton,
   hitTestPillButton,
+  hitTestPrevMonthButton,
   hitTestVisiblePopup,
   renderPopup,
 } from './renderer';
-import { PILL_BUTTON_SPEC, Point, WINDOW_SIZE } from './theme';
+import {
+  GLITTER_SPEC,
+  PILL_BUTTON_SPEC,
+  Point,
+  WATERMARK_SPEC,
+  WINDOW_SIZE,
+} from './theme';
 
 interface WindowAPI {
   getWindowPosition: () => Promise<[number, number]>;
@@ -32,6 +47,8 @@ interface DragState {
   winReady: boolean;
 }
 
+type PressTarget = 'close' | 'prev' | 'next' | 'pill' | 'day' | null;
+
 function getCanvasPoint(canvas: HTMLCanvasElement, e: PointerEvent): Point {
   const rect = canvas.getBoundingClientRect();
   return {
@@ -51,13 +68,28 @@ function init(): void {
     throw new Error('Failed to acquire 2D canvas context');
   }
 
+  const initialToday = getLocalToday();
+  const logoImage = new Image();
+
   const state: PopupRenderState = {
     closeHovered: false,
     closePressed: false,
+    prevHovered: false,
+    prevPressed: false,
+    nextHovered: false,
+    nextPressed: false,
     pillHovered: false,
     pillPressed: false,
     pillHoverProgress: 0,
     pillLabel: PILL_BUTTON_SPEC.labelDefault,
+    viewYear: initialToday.year,
+    viewMonth: initialToday.month,
+    today: initialToday,
+    selectedDate: { ...initialToday },
+    hoveredDay: null,
+    cells: buildMonthCells(initialToday.year, initialToday.month),
+    logoImage,
+    glitter: null,
   };
 
   const drag: DragState = {
@@ -70,7 +102,8 @@ function init(): void {
     winReady: false,
   };
 
-  let activePressTarget: 'close' | 'pill' | null = null;
+  let activePressTarget: PressTarget = null;
+  let pressedDay: number | null = null;
   let lastIgnoreMouse: boolean | null = null;
   let rafId: number | null = null;
   let lastFrameTime = performance.now();
@@ -110,7 +143,13 @@ function init(): void {
       canvas.style.cursor = 'grabbing';
       return;
     }
-    if (hitTestCloseButton(pt) || hitTestPillButton(pt, state.pillPressed)) {
+    if (
+      hitTestCloseButton(pt) ||
+      hitTestPrevMonthButton(pt) ||
+      hitTestNextMonthButton(pt) ||
+      hitTestPillButton(pt, state.pillPressed) ||
+      hitTestCalendarDay(pt, state.cells) !== null
+    ) {
       canvas.style.cursor = 'pointer';
     } else {
       canvas.style.cursor = 'default';
@@ -139,6 +178,16 @@ function init(): void {
         needsAnotherFrame = state.pillHoverProgress > targetHover;
       }
 
+      if (state.glitter && state.glitter.active) {
+        state.glitter.elapsedMs = Math.max(0, now - state.glitter.startTime);
+        if (state.glitter.elapsedMs >= GLITTER_SPEC.durationMs) {
+          state.glitter.active = false;
+          state.glitter = null;
+        } else {
+          needsAnotherFrame = true;
+        }
+      }
+
       syncCanvasScale();
       renderPopup(ctx, currentDpr, state);
 
@@ -149,10 +198,41 @@ function init(): void {
     rafId = requestAnimationFrame(tick);
   };
 
+  logoImage.addEventListener('load', () => {
+    scheduleDraw();
+  });
+  logoImage.src = WATERMARK_SPEC.src;
+
+  const navigateMonth = (delta: number): void => {
+    const next = stepMonth(state.viewYear, state.viewMonth, delta);
+    state.viewYear = next.year;
+    state.viewMonth = next.month;
+    state.today = getLocalToday();
+    state.cells = buildMonthCells(state.viewYear, state.viewMonth);
+    state.hoveredDay = null;
+    state.glitter = null;
+    scheduleDraw();
+  };
+
   const onPillClick = (): void => {
-    // Hook for primary pill button action (e.g. jump to today's date).
-    // Dispatches a custom event so future content modules can subscribe cleanly.
+    const nowToday = getLocalToday();
+    state.today = nowToday;
+    state.viewYear = nowToday.year;
+    state.viewMonth = nowToday.month;
+    state.cells = buildMonthCells(state.viewYear, state.viewMonth);
+    state.selectedDate = { ...nowToday };
+
+    const todayCell = findCellByDay(state.cells, nowToday.day);
+    if (todayCell) {
+      state.glitter = createGlitterBurst(
+        performance.now(),
+        todayCell.center,
+        todayCell.pillRect
+      );
+    }
+
     window.dispatchEvent(new CustomEvent('popup:pill-click'));
+    scheduleDraw();
   };
 
   canvas.addEventListener('pointermove', (e: PointerEvent) => {
@@ -167,24 +247,46 @@ function init(): void {
     updateIgnoreMouse(pt);
 
     const nextCloseHovered = hitTestCloseButton(pt);
+    const nextPrevHovered = hitTestPrevMonthButton(pt);
+    const nextNextHovered = hitTestNextMonthButton(pt);
     const nextPillHovered = hitTestPillButton(pt, state.pillPressed);
-    // Keep hitTestContent wired for future interactive content grids
-    hitTestContent(pt);
+    const nextHoveredDay = hitTestCalendarDay(pt, state.cells);
 
     let dirty = false;
     if (nextCloseHovered !== state.closeHovered) {
       state.closeHovered = nextCloseHovered;
       dirty = true;
     }
+    if (nextPrevHovered !== state.prevHovered) {
+      state.prevHovered = nextPrevHovered;
+      dirty = true;
+    }
+    if (nextNextHovered !== state.nextHovered) {
+      state.nextHovered = nextNextHovered;
+      dirty = true;
+    }
     if (nextPillHovered !== state.pillHovered) {
       state.pillHovered = nextPillHovered;
       dirty = true;
     }
+    if (nextHoveredDay !== state.hoveredDay) {
+      state.hoveredDay = nextHoveredDay;
+      dirty = true;
+    }
 
     if (activePressTarget === 'close') {
-      const nextPressed = nextCloseHovered;
-      if (nextPressed !== state.closePressed) {
-        state.closePressed = nextPressed;
+      if (nextCloseHovered !== state.closePressed) {
+        state.closePressed = nextCloseHovered;
+        dirty = true;
+      }
+    } else if (activePressTarget === 'prev') {
+      if (nextPrevHovered !== state.prevPressed) {
+        state.prevPressed = nextPrevHovered;
+        dirty = true;
+      }
+    } else if (activePressTarget === 'next') {
+      if (nextNextHovered !== state.nextPressed) {
+        state.nextPressed = nextNextHovered;
         dirty = true;
       }
     } else if (activePressTarget === 'pill') {
@@ -218,10 +320,38 @@ function init(): void {
       return;
     }
 
+    if (hitTestPrevMonthButton(pt)) {
+      activePressTarget = 'prev';
+      state.prevPressed = true;
+      state.prevHovered = true;
+      canvas.setPointerCapture(e.pointerId);
+      scheduleDraw();
+      return;
+    }
+
+    if (hitTestNextMonthButton(pt)) {
+      activePressTarget = 'next';
+      state.nextPressed = true;
+      state.nextHovered = true;
+      canvas.setPointerCapture(e.pointerId);
+      scheduleDraw();
+      return;
+    }
+
     if (hitTestPillButton(pt, false)) {
       activePressTarget = 'pill';
       state.pillPressed = true;
       state.pillHovered = true;
+      canvas.setPointerCapture(e.pointerId);
+      scheduleDraw();
+      return;
+    }
+
+    const day = hitTestCalendarDay(pt, state.cells);
+    if (day !== null) {
+      activePressTarget = 'day';
+      pressedDay = day;
+      state.hoveredDay = day;
       canvas.setPointerCapture(e.pointerId);
       scheduleDraw();
       return;
@@ -282,6 +412,64 @@ function init(): void {
       return;
     }
 
+    if (activePressTarget === 'prev') {
+      const shouldStep = !isCancel && hitTestPrevMonthButton(pt);
+      activePressTarget = null;
+      state.prevPressed = false;
+      state.prevHovered = !isCancel && hitTestPrevMonthButton(pt);
+      if (canvas.hasPointerCapture(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
+      if (shouldStep) {
+        navigateMonth(-1);
+      } else {
+        scheduleDraw();
+      }
+      updateCursor(pt);
+      updateIgnoreMouse(pt);
+      return;
+    }
+
+    if (activePressTarget === 'next') {
+      const shouldStep = !isCancel && hitTestNextMonthButton(pt);
+      activePressTarget = null;
+      state.nextPressed = false;
+      state.nextHovered = !isCancel && hitTestNextMonthButton(pt);
+      if (canvas.hasPointerCapture(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
+      if (shouldStep) {
+        navigateMonth(1);
+      } else {
+        scheduleDraw();
+      }
+      updateCursor(pt);
+      updateIgnoreMouse(pt);
+      return;
+    }
+
+    if (activePressTarget === 'day') {
+      const targetDay = pressedDay;
+      const releasedDay = !isCancel ? hitTestCalendarDay(pt, state.cells) : null;
+      activePressTarget = null;
+      pressedDay = null;
+      state.hoveredDay = releasedDay;
+      if (canvas.hasPointerCapture(e.pointerId)) {
+        canvas.releasePointerCapture(e.pointerId);
+      }
+      if (targetDay !== null && releasedDay === targetDay) {
+        state.selectedDate = {
+          year: state.viewYear,
+          month: state.viewMonth,
+          day: targetDay,
+        };
+      }
+      scheduleDraw();
+      updateCursor(pt);
+      updateIgnoreMouse(pt);
+      return;
+    }
+
     if (activePressTarget === 'pill') {
       const shouldTrigger = !isCancel && hitTestPillButton(pt, state.pillPressed);
       activePressTarget = null;
@@ -316,8 +504,20 @@ function init(): void {
       state.closeHovered = false;
       dirty = true;
     }
+    if (state.prevHovered) {
+      state.prevHovered = false;
+      dirty = true;
+    }
+    if (state.nextHovered) {
+      state.nextHovered = false;
+      dirty = true;
+    }
     if (state.pillHovered) {
       state.pillHovered = false;
+      dirty = true;
+    }
+    if (state.hoveredDay !== null) {
+      state.hoveredDay = null;
       dirty = true;
     }
     canvas.style.cursor = 'default';

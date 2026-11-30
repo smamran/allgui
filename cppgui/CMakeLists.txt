@@ -9,6 +9,7 @@ add_executable(cppgui WIN32
     src/main.cpp
     src/LayeredSurface.cpp
     src/PopupWindow.cpp
+    src/CalendarWindow.cpp
     res/cppgui.rc
 )
 
@@ -41,4 +42,5 @@ target_link_libraries(cppgui PRIVATE
     user32
     gdi32
     gdiplus
+    ole32
 )

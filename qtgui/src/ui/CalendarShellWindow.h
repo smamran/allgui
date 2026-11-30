@@ -1,8 +1,10 @@
 #pragma once
 
+#include <QPixmap>
 #include <QSize>
 #include <QWidget>
 
+class CalendarGridWidget;
 class CalendarHeader;
 class PillActionButton;
 class QVBoxLayout;
@@ -10,9 +12,9 @@ class QVBoxLayout;
 /**
  * @brief Frameless, transparent desktop popup shell structured like a bound
  *        calendar card:
- *          - Red gradient header with 4 metallic rings & subtle close button
- *          - Solid dark/black rounded body with an empty, extensible content canvas
- *          - Pill-shaped overlapping yellow/amber button across the bottom edge
+ *          - Red gradient header with 4 metallic rings, month/year nav & close button
+ *          - Solid dark/black rounded body with faded logo watermark & monthly grid
+ *          - Pill-shaped overlapping yellow/amber "Today" button across bottom edge
  *          - Generous transparent outer padding for rings, shadows, and button
  */
 class CalendarShellWindow : public QWidget {
@@ -48,9 +50,10 @@ public:
     void setContentWidget(QWidget* widget);
 
     /**
-     * @brief Access the header or bottom pill button for customization.
+     * @brief Access the header, calendar grid, or bottom pill button.
      */
     CalendarHeader* header() const { return m_header; }
+    CalendarGridWidget* calendarGrid() const { return m_calendarGrid; }
     PillActionButton* actionButton() const { return m_actionButton; }
 
     void setActionButtonText(const QString& text);
@@ -67,9 +70,12 @@ private:
     void updateChildGeometry();
     void paintCardDropShadow(QPainter& painter, const QRectF& card) const;
     void paintDarkBody(QPainter& painter, const QRectF& card) const;
+    void paintWatermark(QPainter& painter, const QRectF& card) const;
 
     CalendarHeader* m_header = nullptr;
     QWidget* m_contentContainer = nullptr;
     QVBoxLayout* m_contentLayout = nullptr;
+    CalendarGridWidget* m_calendarGrid = nullptr;
     PillActionButton* m_actionButton = nullptr;
+    QPixmap m_watermarkPixmap;
 };

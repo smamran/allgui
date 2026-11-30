@@ -41,6 +41,8 @@ public class FramelessPopupPanel extends JPanel {
     private enum PressTarget {
         NONE,
         CLOSE,
+        PREV_MONTH,
+        NEXT_MONTH,
         PILL,
         HEADER_DRAG
     }
@@ -71,9 +73,13 @@ public class FramelessPopupPanel extends JPanel {
     private transient PopupContentHook contentHook;
     private transient Runnable onCloseAction;
     private transient Runnable onPillAction;
+    private final transient MonthlyCalendarController calendarController;
+    private boolean calendarBodyEnabled;
 
     // Interactive state
     private boolean closeHovered;
+    private boolean prevHovered;
+    private boolean nextHovered;
     private boolean pillHovered;
     private PressTarget pressTarget = PressTarget.NONE;
     private boolean pointerInsidePressedButton;
@@ -111,9 +117,11 @@ public class FramelessPopupPanel extends JPanel {
             Runnable onPillAction) {
         this.pillLabel = (pillLabel == null || pillLabel.isBlank()) ? "Today" : pillLabel;
         this.contentHook = Objects.requireNonNullElse(contentHook, PopupContentHook.EMPTY);
+        this.calendarBodyEnabled = (this.contentHook == PopupContentHook.EMPTY);
         this.onCloseAction = onCloseAction;
         this.onPillAction = onPillAction;
         this.pillFont = resolvePillFont();
+        this.calendarController = new MonthlyCalendarController(this::repaint);
 
         setOpaque(false);
         setBackground(new Color(0, 0, 0, 0));
@@ -140,7 +148,12 @@ public class FramelessPopupPanel extends JPanel {
 
     public void setContentHook(PopupContentHook contentHook) {
         this.contentHook = Objects.requireNonNullElse(contentHook, PopupContentHook.EMPTY);
+        this.calendarBodyEnabled = (this.contentHook == PopupContentHook.EMPTY);
         repaint();
+    }
+
+    public MonthlyCalendarController getCalendarController() {
+        return calendarController;
     }
 
     public void setOnCloseAction(Runnable onCloseAction) {
@@ -156,6 +169,7 @@ public class FramelessPopupPanel extends JPanel {
      */
     public void disposeResources() {
         pillHoverTimer.stop();
+        calendarController.dispose();
     }
 
     /**
@@ -163,7 +177,11 @@ public class FramelessPopupPanel extends JPanel {
      * Subclasses may override this or supply a {@link PopupContentHook}.
      */
     protected void paintContent(Graphics2D g2, Rectangle2D contentRect) {
-        contentHook.paintContent(g2, contentRect);
+        if (calendarBodyEnabled) {
+            calendarController.paintCalendarGrid(g2, contentRect);
+        } else {
+            contentHook.paintContent(g2, contentRect);
+        }
     }
 
     /**
@@ -171,6 +189,9 @@ public class FramelessPopupPanel extends JPanel {
      * Subclasses may override this or supply a {@link PopupContentHook}.
      */
     protected boolean hitTestContent(Point2D pt) {
+        if (calendarBodyEnabled) {
+            return calendarController.hitTestDay(pt) > 0;
+        }
         return PopupSpec.CONTENT_RECT.contains(pt) && contentHook.hitTestContent(pt);
     }
 
@@ -182,9 +203,23 @@ public class FramelessPopupPanel extends JPanel {
 
             paintCardShadow(g2);
             paintBody(g2);
+            if (calendarBodyEnabled) {
+                calendarController.paintWatermark(g2, bodyShape);
+            }
             paintContentLayer(g2);
+            if (calendarBodyEnabled) {
+                calendarController.paintGlitterOverlay(g2, bodyShape);
+            }
             paintHeader(g2);
             paintBindingRings(g2);
+            if (calendarBodyEnabled) {
+                calendarController.paintHeaderControls(
+                        g2,
+                        prevHovered,
+                        pressTarget == PressTarget.PREV_MONTH && pointerInsidePressedButton,
+                        nextHovered,
+                        pressTarget == PressTarget.NEXT_MONTH && pointerInsidePressedButton);
+            }
             paintCloseButton(g2);
             paintPillButton(g2);
         } finally {
@@ -509,7 +544,7 @@ public class FramelessPopupPanel extends JPanel {
             @Override
             public void mouseExited(MouseEvent e) {
                 if (pressTarget == PressTarget.NONE) {
-                    setHoverStates(false, false);
+                    setHoverStates(false, false, false, false, -1);
                 } else {
                     pointerInsidePressedButton = false;
                     repaint();
@@ -527,6 +562,14 @@ public class FramelessPopupPanel extends JPanel {
                     pressTarget = PressTarget.CLOSE;
                     pointerInsidePressedButton = true;
                     repaint();
+                } else if (calendarBodyEnabled && calendarController.getPrevButtonShape().contains(pt)) {
+                    pressTarget = PressTarget.PREV_MONTH;
+                    pointerInsidePressedButton = true;
+                    repaint();
+                } else if (calendarBodyEnabled && calendarController.getNextButtonShape().contains(pt)) {
+                    pressTarget = PressTarget.NEXT_MONTH;
+                    pointerInsidePressedButton = true;
+                    repaint();
                 } else if (pillRestShape.contains(pt)) {
                     pressTarget = PressTarget.PILL;
                     pointerInsidePressedButton = true;
@@ -537,6 +580,12 @@ public class FramelessPopupPanel extends JPanel {
                         Point screenPt = e.getLocationOnScreen();
                         dragOffset = new Point(screenPt.x - window.getX(), screenPt.y - window.getY());
                         pressTarget = PressTarget.HEADER_DRAG;
+                    }
+                } else if (calendarBodyEnabled) {
+                    int day = calendarController.hitTestDay(pt);
+                    if (day > 0) {
+                        calendarController.selectDay(day);
+                        repaint();
                     }
                 } else {
                     hitTestContent(pt);
@@ -552,17 +601,14 @@ public class FramelessPopupPanel extends JPanel {
                         window.setLocation(screenPt.x - dragOffset.x, screenPt.y - dragOffset.y);
                     }
                 } else if (pressTarget == PressTarget.CLOSE) {
-                    boolean inside = closeHitShape.contains(e.getPoint());
-                    if (inside != pointerInsidePressedButton) {
-                        pointerInsidePressedButton = inside;
-                        repaint();
-                    }
+                    updatePressedPointerInside(closeHitShape.contains(e.getPoint()));
+                } else if (pressTarget == PressTarget.PREV_MONTH) {
+                    updatePressedPointerInside(calendarController.getPrevButtonShape().contains(e.getPoint()));
+                } else if (pressTarget == PressTarget.NEXT_MONTH) {
+                    updatePressedPointerInside(calendarController.getNextButtonShape().contains(e.getPoint()));
                 } else if (pressTarget == PressTarget.PILL) {
                     boolean inside = pillRestShape.contains(e.getPoint()) || pillPressedShape.contains(e.getPoint());
-                    if (inside != pointerInsidePressedButton) {
-                        pointerInsidePressedButton = inside;
-                        repaint();
-                    }
+                    updatePressedPointerInside(inside);
                 }
             }
 
@@ -585,8 +631,29 @@ public class FramelessPopupPanel extends JPanel {
                     return;
                 }
 
+                if (releasedTarget == PressTarget.PREV_MONTH
+                        && calendarBodyEnabled
+                        && calendarController.getPrevButtonShape().contains(pt)) {
+                    calendarController.navigatePreviousMonth();
+                    updateHoverState(pt);
+                    repaint();
+                    return;
+                }
+
+                if (releasedTarget == PressTarget.NEXT_MONTH
+                        && calendarBodyEnabled
+                        && calendarController.getNextButtonShape().contains(pt)) {
+                    calendarController.navigateNextMonth();
+                    updateHoverState(pt);
+                    repaint();
+                    return;
+                }
+
                 if (releasedTarget == PressTarget.PILL
                         && (pillRestShape.contains(pt) || pillPressedShape.contains(pt))) {
+                    if (calendarBodyEnabled) {
+                        calendarController.jumpToTodayWithGlitter();
+                    }
                     updateHoverState(pt);
                     repaint();
                     if (onPillAction != null) {
@@ -604,25 +671,53 @@ public class FramelessPopupPanel extends JPanel {
         addMouseMotionListener(handler);
     }
 
-    private void updateHoverState(Point pt) {
-        boolean overClose = closeHitShape.contains(pt);
-        boolean overPill = !overClose && pillRestShape.contains(pt);
-        setHoverStates(overClose, overPill);
+    private void updatePressedPointerInside(boolean inside) {
+        if (inside != pointerInsidePressedButton) {
+            pointerInsidePressedButton = inside;
+            repaint();
+        }
     }
 
-    private void setHoverStates(boolean overClose, boolean overPill) {
-        boolean changed = (overClose != closeHovered) || (overPill != pillHovered);
+    private void updateHoverState(Point pt) {
+        boolean overClose = closeHitShape.contains(pt);
+        boolean overPrev = !overClose && calendarBodyEnabled && calendarController.getPrevButtonShape().contains(pt);
+        boolean overNext = !overClose && !overPrev && calendarBodyEnabled && calendarController.getNextButtonShape().contains(pt);
+        boolean overPill = !overClose && !overPrev && !overNext && pillRestShape.contains(pt);
+        int hoveredDay = (!overClose && !overPrev && !overNext && !overPill && calendarBodyEnabled)
+                ? calendarController.hitTestDay(pt)
+                : -1;
+        setHoverStates(overClose, overPrev, overNext, overPill, hoveredDay);
+    }
+
+    private void setHoverStates(
+            boolean overClose,
+            boolean overPrev,
+            boolean overNext,
+            boolean overPill,
+            int hoveredDay) {
+        boolean dayChanged = calendarController.setHoveredDay(hoveredDay);
+        boolean pillChanged = (overPill != pillHovered);
+        boolean changed = (overClose != closeHovered)
+                || (overPrev != prevHovered)
+                || (overNext != nextHovered)
+                || pillChanged
+                || dayChanged;
         if (!changed) {
             return;
         }
         closeHovered = overClose;
+        prevHovered = overPrev;
+        nextHovered = overNext;
         pillHovered = overPill;
 
-        setCursor((overClose || overPill)
+        boolean interactive = overClose || overPrev || overNext || overPill || (hoveredDay > 0);
+        setCursor(interactive
                 ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
                 : Cursor.getDefaultCursor());
 
-        startPillHoverAnimation(overPill ? 1.0f : 0.0f);
+        if (pillChanged) {
+            startPillHoverAnimation(overPill ? 1.0f : 0.0f);
+        }
         repaint();
     }
 

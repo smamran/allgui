@@ -16,6 +16,8 @@ qt_standard_project_setup()
 
 set(PROJECT_SOURCES
     src/main.cpp
+    src/ui/CalendarGridWidget.h
+    src/ui/CalendarGridWidget.cpp
     src/ui/CalendarShellTheme.h
     src/ui/CalendarShellWindow.h
     src/ui/CalendarShellWindow.cpp
@@ -71,6 +73,8 @@ include(CTest)
 if (BUILD_TESTING)
     add_executable(ShellVerification
         tests/ShellVerification.cpp
+        src/ui/CalendarGridWidget.h
+        src/ui/CalendarGridWidget.cpp
         src/ui/CalendarShellTheme.h
         src/ui/CalendarShellWindow.h
         src/ui/CalendarShellWindow.cpp

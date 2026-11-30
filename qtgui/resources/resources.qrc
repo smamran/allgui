@@ -2,4 +2,7 @@
     <qresource prefix="/icons">
         <file alias="qtgui.png">icons/qtgui.png</file>
     </qresource>
+    <qresource prefix="/assets">
+        <file alias="qtgui_logo.png">assets/qtgui_logo.png</file>
+    </qresource>
 </RCC>

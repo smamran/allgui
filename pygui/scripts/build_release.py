@@ -133,14 +133,18 @@ def build_python_zip(zip_path: str) -> None:
                     py_compile.compile(src_file, cfile=out_pyc, dfile=rel_py, optimize=1, doraise=True)
                     zf.write(out_pyc, arcname=rel_pyc.replace(os.sep, "/"))
 
-            # 2. Compile and add pygui package
+            # 2. Compile and add pygui package (plus bundled PNG assets)
             for dirpath, dirnames, filenames in os.walk(pkg_dir):
                 dirnames[:] = [d for d in dirnames if d != "__pycache__"]
                 rel_dir = os.path.relpath(dirpath, SRC_DIR)
                 for fname in filenames:
+                    src_file = os.path.join(dirpath, fname)
+                    if fname.endswith(".png"):
+                        rel_asset = os.path.join(rel_dir, fname)
+                        zf.write(src_file, arcname=rel_asset.replace(os.sep, "/"))
+                        continue
                     if not fname.endswith(".py"):
                         continue
-                    src_file = os.path.join(dirpath, fname)
                     rel_py = os.path.join(rel_dir, fname)
                     rel_pyc = rel_py + "c"
                     out_pyc = os.path.join(stage_dir, rel_pyc)

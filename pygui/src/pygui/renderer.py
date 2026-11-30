@@ -3,10 +3,23 @@
 from __future__ import annotations
 
 import ctypes
+import datetime
+import math
+import os
+import pkgutil
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Protocol
 
+from .calendar_model import (
+    MONTH_NAMES,
+    WEEKDAY_NAMES,
+    GlitterParticle,
+    build_month_grid,
+    find_day_cell,
+    glitter_envelope,
+    local_today,
+)
 from .config import PopupConfig, PopupLayout, PopupTheme, argb, hex_argb, lerp_argb
 from .geometry import (
     RectF,
@@ -14,10 +27,53 @@ from .geometry import (
     card_rect,
     close_rect,
     content_rect,
+    day_pill_rect,
     header_rect,
+    month_label_rect,
+    next_month_rect,
     pill_rect,
+    prev_month_rect,
+    watermark_rect,
+    weekday_cell_rect,
+    year_label_rect,
 )
-from .win32 import GdipCanvas, PremultipliedDIBSurface, gdiplus
+from .win32 import (
+    REAL,
+    GdipCanvas,
+    GdipLoadedImage,
+    MatrixOrderPrepend,
+    PremultipliedDIBSurface,
+    StringAlignmentCenter,
+    StringAlignmentFar,
+    check_gp,
+    gdiplus,
+)
+
+
+def _with_alpha(color: int, alpha: int) -> int:
+    """Return color with its alpha channel replaced by alpha clamped to [0, 255]."""
+    a = max(0, min(255, alpha))
+    return (a << 24) | (color & 0x00FFFFFF)
+
+
+def load_logo_png_bytes() -> bytes | None:
+    """Load the bundled pygui.png logo bytes from package resources or assets/."""
+    try:
+        data = pkgutil.get_data("pygui", "assets/pygui.png")
+        if data:
+            return data
+    except OSError:
+        pass
+
+    fallback_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "assets",
+        "pygui.png",
+    )
+    if os.path.isfile(fallback_path):
+        with open(fallback_path, "rb") as f:
+            return f.read()
+    return None
 
 
 @dataclass(slots=True)
@@ -29,6 +85,25 @@ class PopupRenderState:
     pill_hovered: bool = False
     pill_pressed: bool = False
     pill_hover_t: float = 0.0  # Animated [0.0, 1.0] transition for pill hover
+
+    # Header navigation buttons
+    prev_hovered: bool = False
+    prev_pressed: bool = False
+    next_hovered: bool = False
+    next_pressed: bool = False
+
+    # Calendar state
+    display_year: int = field(default_factory=lambda: local_today().year)
+    display_month: int = field(default_factory=lambda: local_today().month)
+    today_date: datetime.date = field(default_factory=local_today)
+    selected_date: datetime.date | None = field(default_factory=local_today)
+    hovered_day: int | None = None
+
+    # Today glitter animation state
+    glitter_active: bool = False
+    glitter_elapsed_s: float = 0.0
+    glitter_duration_s: float = 1.8
+    glitter_particles: tuple[GlitterParticle, ...] = ()
 
 
 class PopupContentDelegate(Protocol):
@@ -58,21 +133,66 @@ class PopupRenderer:
         self.config = config
         self.content_delegate = content_delegate
         self.paint_content_fn = paint_content_fn
+        self._logo_image: GdipLoadedImage | None = None
+        self._logo_loaded: bool = False
 
-    def render(self, surface: PremultipliedDIBSurface, state: PopupRenderState) -> None:
-        """Clear surface to alpha=0 and paint all anti-aliased layers."""
+    @property
+    def uses_custom_content(self) -> bool:
+        return self.content_delegate is not None or self.paint_content_fn is not None
+
+    def dispose(self) -> None:
+        """Release cached GDI+ bitmap resources before GdiplusShutdown."""
+        if self._logo_image is not None:
+            self._logo_image.dispose()
+            self._logo_image = None
+        self._logo_loaded = False
+
+    def _ensure_logo_image(self) -> GdipLoadedImage | None:
+        if not self._logo_loaded:
+            self._logo_loaded = True
+            data = load_logo_png_bytes()
+            if data:
+                self._logo_image = GdipLoadedImage.from_bytes(data)
+        return self._logo_image
+
+    def render(self, surface: PremultipliedDIBSurface, state: PopupRenderState, scale: float = 1.0) -> None:
+        """Clear surface to alpha=0 and paint all anti-aliased layers at the given DPI scale."""
+        if scale <= 0.0:
+            raise ValueError(f"scale must be positive, got {scale!r}")
         surface.clear(0x00000000)
         canvas = GdipCanvas(surface.gp_graphics)
         layout = self.config.layout
         theme = self.config.theme
 
-        self._draw_card_drop_shadow(canvas, layout)
-        self._draw_dark_body(canvas, layout, theme)
-        self._draw_content_hook(canvas, layout, state)
-        self._draw_red_header(canvas, layout, theme)
-        self._draw_binding_rings(canvas, layout, theme)
-        self._draw_close_button(canvas, layout, theme, state)
-        self._draw_bottom_pill(canvas, layout, theme, state)
+        scaled = abs(scale - 1.0) > 1e-6
+        if scaled:
+            check_gp(
+                gdiplus.GdipScaleWorldTransform(
+                    surface.gp_graphics,
+                    REAL(scale),
+                    REAL(scale),
+                    MatrixOrderPrepend,
+                ),
+                "GdipScaleWorldTransform",
+            )
+        try:
+            self._draw_card_drop_shadow(canvas, layout)
+            self._draw_dark_body(canvas, layout, theme)
+            if self.uses_custom_content:
+                self._draw_content_hook(canvas, layout, state)
+            else:
+                self._draw_watermark_logo(canvas, layout)
+                self._draw_calendar_grid(canvas, layout, theme, state)
+                self._draw_glitter_overlay(canvas, layout, theme, state)
+            self._draw_red_header(canvas, layout, theme)
+            self._draw_binding_rings(canvas, layout, theme)
+            if not self.uses_custom_content:
+                self._draw_header_calendar_bar(canvas, layout, theme, state)
+            self._draw_close_button(canvas, layout, theme, state)
+            self._draw_bottom_pill(canvas, layout, theme, state)
+        finally:
+            if scaled:
+                gdiplus.GdipResetWorldTransform(surface.gp_graphics)
 
     def _draw_card_drop_shadow(self, canvas: GdipCanvas, layout: PopupLayout) -> None:
         base = card_rect(layout)
@@ -156,6 +276,382 @@ class PopupRenderer:
             self.content_delegate.paint_content(canvas, rect, state)
         elif self.paint_content_fn is not None:
             self.paint_content_fn(canvas, rect, state)
+
+    def _draw_watermark_logo(self, canvas: GdipCanvas, layout: PopupLayout) -> None:
+        logo = self._ensure_logo_image()
+        if logo is None:
+            return
+        wrect = watermark_rect(layout)
+        canvas.draw_image_alpha(logo, wrect.x, wrect.y, wrect.width, wrect.height, alpha=self.config.watermark_alpha)
+
+    def _draw_calendar_grid(
+        self,
+        canvas: GdipCanvas,
+        layout: PopupLayout,
+        theme: PopupTheme,
+        state: PopupRenderState,
+    ) -> None:
+        # Weekday header row (SUN..SAT)
+        for col, label in enumerate(WEEKDAY_NAMES):
+            wrect = weekday_cell_rect(col, layout)
+            color = theme.weekday_sun_color if col == 0 else theme.weekday_color
+            canvas.draw_text(
+                label,
+                wrect.x,
+                wrect.y,
+                wrect.width,
+                wrect.height,
+                "Segoe UI",
+                "Arial",
+                11.5,
+                color,
+                bold=True,
+                align=StringAlignmentCenter,
+            )
+
+        # Subtle separator line between weekday header and day cells
+        canvas.draw_line(
+            layout.content_x + 8.0,
+            layout.grid_divider_y,
+            layout.content_x + layout.content_width - 8.0,
+            layout.grid_divider_y,
+            theme.grid_divider_color,
+            width=1.0,
+        )
+
+        # 6x7 Day grid
+        is_current_month = (
+            state.display_year == state.today_date.year and state.display_month == state.today_date.month
+        )
+        r = layout.day_pill_radius
+        for cell in build_month_grid(state.display_year, state.display_month):
+            if cell.day is None:
+                continue
+
+            pill = day_pill_rect(cell.row, cell.col, layout)
+            is_today = is_current_month and cell.day == state.today_date.day
+            is_selected = (
+                state.selected_date is not None
+                and state.selected_date.year == state.display_year
+                and state.selected_date.month == state.display_month
+                and state.selected_date.day == cell.day
+            )
+            is_hovered = state.hovered_day == cell.day
+
+            if is_today and is_selected:
+                ring = theme.glitter_gold if state.glitter_active else theme.today_ring_color
+                canvas.fill_rounded_rect_solid(
+                    pill.x, pill.y, pill.width, pill.height, r, r, r, r, theme.today_focus_fill
+                )
+                canvas.stroke_rounded_rect(pill.x, pill.y, pill.width, pill.height, r, r, r, r, ring, width=1.8)
+            elif is_today:
+                canvas.fill_rounded_rect_solid(
+                    pill.x, pill.y, pill.width, pill.height, r, r, r, r, theme.today_fill_color
+                )
+                canvas.stroke_rounded_rect(
+                    pill.x, pill.y, pill.width, pill.height, r, r, r, r, theme.today_ring_color, width=1.5
+                )
+            elif is_selected:
+                canvas.fill_rounded_rect_solid(
+                    pill.x, pill.y, pill.width, pill.height, r, r, r, r, theme.day_selected_fill
+                )
+                canvas.stroke_rounded_rect(
+                    pill.x, pill.y, pill.width, pill.height, r, r, r, r, theme.day_selected_border, width=1.4
+                )
+            elif is_hovered:
+                canvas.fill_rounded_rect_solid(
+                    pill.x, pill.y, pill.width, pill.height, r, r, r, r, theme.day_hover_fill
+                )
+                canvas.stroke_rounded_rect(
+                    pill.x, pill.y, pill.width, pill.height, r, r, r, r, theme.day_hover_border, width=1.0
+                )
+
+            if is_today:
+                text_color = theme.today_focus_text_color if is_selected else theme.today_text_color
+                is_bold = True
+            elif cell.col == 0:
+                text_color = theme.day_sunday_color
+                is_bold = is_selected
+            else:
+                text_color = theme.day_regular_color
+                is_bold = is_selected
+
+            canvas.draw_text(
+                str(cell.day),
+                pill.x,
+                pill.y - 0.5,
+                pill.width,
+                pill.height,
+                "Segoe UI",
+                "Arial",
+                15.5,
+                text_color,
+                bold=is_bold,
+                align=StringAlignmentCenter,
+            )
+
+    def _draw_glitter_overlay(
+        self,
+        canvas: GdipCanvas,
+        layout: PopupLayout,
+        theme: PopupTheme,
+        state: PopupRenderState,
+    ) -> None:
+        if not state.glitter_active:
+            return
+        env = glitter_envelope(state.glitter_elapsed_s, state.glitter_duration_s)
+        if env <= 0.0:
+            return
+        if state.display_year != state.today_date.year or state.display_month != state.today_date.month:
+            return
+
+        pos = find_day_cell(state.today_date.year, state.today_date.month, state.today_date.day)
+        if pos is None:
+            return
+
+        row, col = pos
+        pill = day_pill_rect(row, col, layout)
+        cx, cy = pill.center_x, pill.center_y
+        p = state.glitter_elapsed_s / state.glitter_duration_s
+
+        b_rect = body_rect(layout)
+        card_r = layout.card_corner_radius
+        body_clip = canvas.rounded_rect_path(
+            b_rect.x, b_rect.y, b_rect.width, b_rect.height, 0.0, 0.0, card_r, card_r
+        )
+        try:
+            canvas.set_clip_path(body_clip)
+
+            # 1. Soft pulsing amber radial burst glow centered on today's cell
+            pulse = 0.72 + 0.28 * math.sin(state.glitter_elapsed_s * 9.0)
+            glow_r = 44.0 + 10.0 * math.sin(p * math.pi * 0.5)
+            canvas.fill_ellipse_radial(
+                cx,
+                cy,
+                glow_r,
+                glow_r,
+                cx,
+                cy,
+                (
+                    (0.00, _with_alpha(theme.glitter_cream, round(105 * env * pulse))),
+                    (0.35, _with_alpha(theme.glitter_gold, round(60 * env * pulse))),
+                    (0.72, _with_alpha(theme.glitter_amber, round(18 * env * pulse))),
+                    (1.00, _with_alpha(theme.glitter_amber, 0)),
+                ),
+            )
+
+            # 2. Subtle golden shimmer sweep clipped inside today's pill
+            sweep_p = min(1.0, p / 0.72)
+            if sweep_p < 1.0:
+                sweep_x = pill.left - 24.0 + (pill.width + 48.0) * sweep_p
+                shimmer_a = round(140 * env * (1.0 - 0.35 * sweep_p))
+                pill_clip = canvas.rounded_rect_path(
+                    pill.x,
+                    pill.y,
+                    pill.width,
+                    pill.height,
+                    layout.day_pill_radius,
+                    layout.day_pill_radius,
+                    layout.day_pill_radius,
+                    layout.day_pill_radius,
+                )
+                try:
+                    canvas.set_clip_path(pill_clip)
+                    canvas.fill_rounded_rect_linear(
+                        pill.x,
+                        pill.y,
+                        pill.width,
+                        pill.height,
+                        layout.day_pill_radius,
+                        layout.day_pill_radius,
+                        layout.day_pill_radius,
+                        layout.day_pill_radius,
+                        sweep_x - 16.0,
+                        pill.top,
+                        sweep_x + 16.0,
+                        pill.bottom,
+                        (
+                            (0.00, _with_alpha(theme.glitter_gold, 0)),
+                            (0.50, _with_alpha(theme.glitter_cream, shimmer_a)),
+                            (1.00, _with_alpha(theme.glitter_gold, 0)),
+                        ),
+                    )
+                    canvas.set_clip_path(body_clip)
+                finally:
+                    gdiplus.GdipDeletePath(pill_clip)
+
+            # 3. Pulsing outer focus halo ring around today's pill
+            halo_a = round(215 * env * (0.65 + 0.35 * math.sin(state.glitter_elapsed_s * 12.0)))
+            halo_r = layout.day_pill_radius + 1.5
+            canvas.stroke_rounded_rect(
+                pill.x - 1.5,
+                pill.y - 1.5,
+                pill.width + 3.0,
+                pill.height + 3.0,
+                halo_r,
+                halo_r,
+                halo_r,
+                halo_r,
+                _with_alpha(theme.glitter_cream, halo_a),
+                width=1.6,
+            )
+
+            # Re-draw crisp today numeral above glow/shimmer before placing star sparkles
+            canvas.draw_text(
+                str(state.today_date.day),
+                pill.x,
+                pill.y - 0.5,
+                pill.width,
+                pill.height,
+                "Segoe UI",
+                "Arial",
+                15.5,
+                theme.today_focus_text_color,
+                bold=True,
+                align=StringAlignmentCenter,
+            )
+
+            # 4. Twinkling 4-point star sparkles
+            for pt in state.glitter_particles:
+                dist = pt.r0 + pt.speed * state.glitter_elapsed_s
+                sx = cx + math.cos(pt.angle) * dist
+                sy = cy + math.sin(pt.angle) * dist + pt.vy * state.glitter_elapsed_s
+                twinkle = 0.25 + 0.75 * (0.5 + 0.5 * math.sin(state.glitter_elapsed_s * pt.freq + pt.phase))
+                alpha = round(255 * env * twinkle)
+                if alpha <= 2:
+                    continue
+                outer_r = pt.size * (0.7 + 0.35 * twinkle)
+                inner_r = outer_r * 0.24
+                rot = pt.rot_speed * state.glitter_elapsed_s
+                canvas.fill_ellipse_solid(
+                    sx,
+                    sy,
+                    outer_r * 0.45,
+                    outer_r * 0.45,
+                    _with_alpha(theme.glitter_gold, round(alpha * 0.28)),
+                )
+                canvas.fill_star_4pt(sx, sy, outer_r, inner_r, rot, _with_alpha(pt.color, alpha))
+
+            canvas.reset_clip()
+        finally:
+            gdiplus.GdipDeletePath(body_clip)
+
+    def _draw_nav_button(
+        self,
+        canvas: GdipCanvas,
+        rect: RectF,
+        direction: int,
+        hovered: bool,
+        pressed: bool,
+        theme: PopupTheme,
+    ) -> None:
+        r = rect.width * 0.5
+        if pressed:
+            canvas.fill_ellipse_solid(rect.center_x, rect.center_y, r, r, theme.nav_pressed_fill)
+            arrow_color = theme.nav_arrow_pressed
+            y_shift = 0.5
+        elif hovered:
+            canvas.fill_ellipse_solid(rect.center_x, rect.center_y, r, r, theme.nav_hover_fill)
+            canvas.stroke_ellipse(rect.center_x, rect.center_y, r - 0.5, r - 0.5, theme.nav_hover_border, width=1.0)
+            arrow_color = theme.nav_arrow_hover
+            y_shift = 0.0
+        else:
+            arrow_color = theme.nav_arrow_normal
+            y_shift = 0.0
+
+        cx = rect.center_x
+        cy = rect.center_y + y_shift
+        dx = 2.8 * direction  # direction == -1 for '<', +1 for '>'
+        pts = (
+            (cx - dx, cy - 5.2),
+            (cx + dx, cy),
+            (cx - dx, cy + 5.2),
+        )
+        canvas.draw_polyline(pts, arrow_color, width=2.0, round_cap=True)
+
+    def _draw_header_calendar_bar(
+        self,
+        canvas: GdipCanvas,
+        layout: PopupLayout,
+        theme: PopupTheme,
+        state: PopupRenderState,
+    ) -> None:
+        # Left side: < MONTH >
+        self._draw_nav_button(
+            canvas,
+            prev_month_rect(layout),
+            direction=-1,
+            hovered=state.prev_hovered,
+            pressed=state.prev_pressed,
+            theme=theme,
+        )
+        self._draw_nav_button(
+            canvas,
+            next_month_rect(layout),
+            direction=1,
+            hovered=state.next_hovered,
+            pressed=state.next_pressed,
+            theme=theme,
+        )
+
+        m_rect = month_label_rect(layout)
+        month_text = MONTH_NAMES[state.display_month - 1]
+        canvas.draw_text(
+            month_text,
+            m_rect.x,
+            m_rect.y + 1.0,
+            m_rect.width,
+            m_rect.height,
+            "Segoe UI",
+            "Arial",
+            16.5,
+            theme.header_text_shadow,
+            bold=True,
+            align=StringAlignmentCenter,
+        )
+        canvas.draw_text(
+            month_text,
+            m_rect.x,
+            m_rect.y,
+            m_rect.width,
+            m_rect.height,
+            "Segoe UI",
+            "Arial",
+            16.5,
+            theme.header_text_color,
+            bold=True,
+            align=StringAlignmentCenter,
+        )
+
+        # Right side (to the left of close button): bold 4-digit year
+        y_rect = year_label_rect(layout)
+        year_text = f"{state.display_year:04d}"
+        canvas.draw_text(
+            year_text,
+            y_rect.x,
+            y_rect.y + 1.0,
+            y_rect.width,
+            y_rect.height,
+            "Segoe UI",
+            "Arial",
+            21.0,
+            theme.header_text_shadow,
+            bold=True,
+            align=StringAlignmentFar,
+        )
+        canvas.draw_text(
+            year_text,
+            y_rect.x,
+            y_rect.y,
+            y_rect.width,
+            y_rect.height,
+            "Segoe UI",
+            "Arial",
+            21.0,
+            theme.header_text_color,
+            bold=True,
+            align=StringAlignmentFar,
+        )
 
     def _draw_red_header(self, canvas: GdipCanvas, layout: PopupLayout, theme: PopupTheme) -> None:
         rect = header_rect(layout)

@@ -17,11 +17,22 @@ A lightweight, pure-Rust desktop launcher (`eframe`/`egui` + `windows-sys`) for 
   - **Tile Windows** enumerates visible top-level `HWND`s of running child processes (`EnumWindows` + `DWMWA_CLOAKED` filtering) and arranges them across the primary monitor work area (`SetWindowPos` preserving each popup's `492×622` size).
   - Tracks first-window startup latency and live process-tree memory usage (`WorkingSetSize` via `GetProcessMemoryInfo`).
 
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Up` / `Down` | Move selection up or down in the visible GUI list |
+| `R` | Run (launch) the selected GUI app (builds first if missing) |
+| `Ctrl + F` | Focus the filter search box |
+| `Esc` | Clear or unfocus the search box, or close the shortcuts popup |
+| `?` / `F1` | Open or close the **Keyboard Shortcuts** help popup window (also via the header `?` button) |
+
 ## Project Structure
 
 ```text
 launcher/
 ├── assets/
+│   ├── logo/                    # Per-implementation 128x128 stack logos (<id>.png)
 │   ├── allgui.png               # Launcher dashboard preview screenshot
 │   ├── allgui-launcher.ico      # Multi-resolution Windows icon (16, 32, 48, 256 px)
 │   ├── allgui-launcher.png      # 256x256 icon preview
@@ -31,7 +42,8 @@ launcher/
 ├── scripts/
 │   ├── build-release.ps1        # Builds release .exe and creates root shortcut
 │   ├── create-root-shortcut.ps1 # Generates ../allgui Launcher.lnk
-│   └── generate_icon.ps1        # Regenerates the launcher icon assets
+│   ├── generate_icon.ps1        # Regenerates the launcher icon assets
+│   └── generate_logos.ps1       # Regenerates the 13 per-stack logos in assets/logo/
 ├── src/
 │   ├── main.rs                  # Entry point, runtime icon loader, & --verify/--verify-run CLI
 │   ├── manifest.rs              # Repo root detection, apps.json loader, binary inspector

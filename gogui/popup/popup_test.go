@@ -4,6 +4,8 @@ import (
 	"math"
 	"testing"
 
+	"golang.org/x/image/font"
+
 	"gogui/gfx"
 )
 
@@ -40,12 +42,27 @@ func TestHitTesting(t *testing.T) {
 		t.Fatal("expected corner outside circular close button to miss")
 	}
 
-	// Header drag excludes close button and stops at y=124.
+	// Header drag excludes close button, nav buttons, and stops at y=124.
 	if !HitTestHeaderDrag(200, 80) {
 		t.Fatal("expected middle of red header to hit drag area")
 	}
 	if HitTestHeaderDrag(428, 74) {
 		t.Fatal("expected close button NOT to trigger header drag")
+	}
+	if !HitTestPrevMonth(PrevMonthRect.CenterX(), PrevMonthRect.CenterY()) {
+		t.Fatal("expected prev month button center to hit")
+	}
+	if HitTestHeaderDrag(PrevMonthRect.CenterX(), PrevMonthRect.CenterY()) {
+		t.Fatal("expected prev month button NOT to trigger header drag")
+	}
+	if !HitTestNextMonth(NextMonthRect.CenterX(), NextMonthRect.CenterY()) {
+		t.Fatal("expected next month button center to hit")
+	}
+	if HitTestHeaderDrag(NextMonthRect.CenterX(), NextMonthRect.CenterY()) {
+		t.Fatal("expected next month button NOT to trigger header drag")
+	}
+	if YearLabelRect.Right() > 404 {
+		t.Fatalf("expected YearLabelRect right edge <= 404, got %v", YearLabelRect.Right())
 	}
 	if HitTestHeaderDrag(36.5, 46.5) {
 		t.Fatal("expected corner outside top-left 22px radius NOT to trigger header drag")
@@ -67,24 +84,27 @@ func TestHitTesting(t *testing.T) {
 }
 
 func TestRenderFrameTransparencyAndPremul(t *testing.T) {
-	face, err := LoadPillFont()
+	fonts, err := LoadFonts()
 	if err != nil {
-		t.Fatalf("LoadPillFont failed: %v", err)
+		t.Fatalf("LoadFonts failed: %v", err)
 	}
-	defer face.Close()
+	defer fonts.Close()
+
+	base := gfx.NewCanvas(WindowWidth, WindowHeight)
+	RenderBase(base)
 
 	canvas := gfx.NewCanvas(WindowWidth, WindowHeight)
 	bgra := make([]byte, WindowWidth*WindowHeight*4)
 
 	states := []RenderState{
-		{PillLabel: "Today"},
-		{CloseHovered: true, PillHovered: true, PillHoverT: 1.0, PillLabel: "Today"},
-		{ClosePressed: true, PillPressed: true, PillLabel: "Today"},
+		{PillLabel: "Today", HeaderMonth: "DECEMBER", HeaderYear: "2026"},
+		{CloseHovered: true, PrevHovered: true, PillHovered: true, PillHoverT: 1.0, PillLabel: "Today", HeaderMonth: "SEPTEMBER", HeaderYear: "2026"},
+		{ClosePressed: true, NextPressed: true, PillPressed: true, PillLabel: "Today", HeaderMonth: "MAY", HeaderYear: "2027"},
 	}
 
 	for idx, st := range states {
 		hookCalled := false
-		RenderFrame(canvas, st, face, ContentHooks{
+		RenderWithBase(canvas, base, st, fonts, ContentHooks{
 			PaintContent: func(_ *gfx.Canvas, r gfx.Rect, _ RenderState) {
 				hookCalled = true
 				if r != ContentRect {
@@ -123,5 +143,95 @@ func TestRenderFrameTransparencyAndPremul(t *testing.T) {
 				t.Fatalf("state %d: pixel %d violates premul invariant BGRA=(%d,%d,%d,%d)", idx, i, b, g, r, a)
 			}
 		}
+	}
+
+	// Verify all 12 uppercase month names fit comfortably inside MonthLabelRect and year fits YearLabelRect.
+	months := []string{
+		"JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+		"JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
+	}
+	for _, m := range months {
+		b, _ := font.BoundString(fonts.Month, m)
+		w := float64(b.Max.X-b.Min.X) / 64.0
+		if w > MonthLabelRect.W-4 {
+			t.Fatalf("month %q width (%v) exceeds MonthLabelRect.W (%v)", m, w, MonthLabelRect.W)
+		}
+	}
+	yb, _ := font.BoundString(fonts.Year, "2026")
+	yw := float64(yb.Max.X-yb.Min.X) / 64.0
+	if yw > YearLabelRect.W-4 {
+		t.Fatalf("year width (%v) exceeds YearLabelRect.W (%v)", yw, YearLabelRect.W)
+	}
+}
+
+func TestDPIScaledWindowSizeAndRender125(t *testing.T) {
+	w96, h96 := ScaledWindowSize(96)
+	if w96 != 492 || h96 != 622 {
+		t.Fatalf("ScaledWindowSize(96) = (%d,%d), want (492,622)", w96, h96)
+	}
+	const dpi125 = 120
+	w125, h125 := ScaledWindowSize(dpi125)
+	if w125 != 615 || h125 != 778 {
+		t.Fatalf("ScaledWindowSize(120) = (%d,%d), want (615,778)", w125, h125)
+	}
+
+	scale := ScaleForDPI(dpi125)
+	fonts, err := LoadFontsForDPI(float64(dpi125))
+	if err != nil {
+		t.Fatalf("LoadFontsForDPI(120) failed: %v", err)
+	}
+	defer fonts.Close()
+
+	base := gfx.NewScaledCanvas(w125, h125, scale)
+	RenderBase(base)
+
+	canvas := gfx.NewScaledCanvas(w125, h125, scale)
+	st := RenderState{PillLabel: "Today", HeaderMonth: "DECEMBER", HeaderYear: "2026"}
+	RenderWithBase(canvas, base, st, fonts, ContentHooks{})
+
+	bgra := make([]byte, w125*h125*4)
+	canvas.ToPremulBGRA(bgra)
+
+	corners := [][2]int{{0, 0}, {w125 - 1, 0}, {0, h125 - 1}, {w125 - 1, h125 - 1}}
+	for _, pt := range corners {
+		_, _, _, a := canvas.PixelPremulRGBA(pt[0], pt[1])
+		if a != 0 {
+			t.Fatalf("expected transparent 125%% outer corner %v, got alpha=%d", pt, a)
+		}
+	}
+
+	// Scaled binding ring protrusion (logical 106, 30 -> physical 133, 38) must be opaque.
+	_, _, _, ringAlpha := canvas.PixelPremulRGBA(int(math.Round(106*scale)), int(math.Round(30*scale)))
+	if ringAlpha != 255 {
+		t.Fatalf("expected opaque scaled ring pixel, got alpha=%d", ringAlpha)
+	}
+
+	for i := 0; i < w125*h125; i++ {
+		b, g, r, a := bgra[i*4+0], bgra[i*4+1], bgra[i*4+2], bgra[i*4+3]
+		if r > a || g > a || b > a {
+			t.Fatalf("125%% pixel %d violates premul invariant BGRA=(%d,%d,%d,%d)", i, b, g, r, a)
+		}
+	}
+
+	// Verify 120 DPI month & year glyphs fit inside scaled label slots.
+	for _, m := range []string{"SEPTEMBER", "DECEMBER", "FEBRUARY"} {
+		b, _ := font.BoundString(fonts.Month, m)
+		mw := float64(b.Max.X-b.Min.X) / 64.0
+		if mw > (MonthLabelRect.W-4)*scale {
+			t.Fatalf("120 DPI month %q width (%v) exceeds scaled slot (%v)", m, mw, (MonthLabelRect.W-4)*scale)
+		}
+	}
+	yb, _ := font.BoundString(fonts.Year, "2026")
+	yw := float64(yb.Max.X-yb.Min.X) / 64.0
+	if yw > (YearLabelRect.W-4)*scale {
+		t.Fatalf("120 DPI year width (%v) exceeds scaled slot (%v)", yw, (YearLabelRect.W-4)*scale)
+	}
+
+	// Verify physical-to-logical mouse coordinate conversion for 125% DPI.
+	if !HitTestClose(535.0/scale, 92.5/scale) {
+		t.Fatal("expected scaled close center (535, 92.5) / 1.25 to hit")
+	}
+	if !HitTestPill(307.5/scale, 707.5/scale, false) {
+		t.Fatal("expected scaled pill center (307.5, 707.5) / 1.25 to hit")
 	}
 }

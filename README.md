@@ -62,6 +62,7 @@ Once built, double-click **`allgui Launcher.lnk`** in the repository root (ignor
 - **One-Click Build & Launch**: Build individual apps, **Build All Missing**, **Rebuild All**, or **Build & Run** unbuilt apps with live ANSI-clean `stdout`/`stderr` log streaming.
 - **Clean Process Tree Termination**: Binds spawned processes to Windows Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) so **Stop**, **Stop All**, or closing the launcher cleanly terminates multi-process apps (Electron, WebView2/Tauri, .NET).
 - **Side-by-Side Tiling & Live Metrics**: **Tile Windows** arranges all running `492 × 622` popups across the primary monitor work area while displaying live process-tree memory (`WorkingSetSize`) and first-window startup latency.
+- **Keyboard Shortcuts**: Navigate the GUI list with `Up` / `Down`, press `R` to run (launch) the selected app, `Ctrl+F` to focus the filter search box, `Esc` to clear/unfocus, and `?` or `F1` (or the header `?` button) to open the keyboard shortcuts help popup.
 
 ## Repository Layout
 

@@ -9,11 +9,14 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using System.Diagnostics;
 using System.Numerics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Windows.Foundation;
+using Windows.Storage.Streams;
 using Windows.System;
 using Windows.UI;
 
@@ -30,6 +33,8 @@ public sealed partial class MainWindow : Window
         None,
         HeaderDrag,
         CloseButton,
+        PrevMonthButton,
+        NextMonthButton,
         PillButton
     }
 
@@ -45,6 +50,7 @@ public sealed partial class MainWindow : Window
 
     private readonly nint _hwnd;
     private readonly AppWindow _appWindow;
+    private readonly CalendarView _calendarView;
     private readonly List<Rectangle> _pillShadowRects = new(CalendarPopupTheme.PillNormalShadowLayers);
 
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _pillAnimTimer;
@@ -54,6 +60,10 @@ public sealed partial class MainWindow : Window
     private CaptureTarget _captureTarget = CaptureTarget.None;
     private bool _isCloseHovered;
     private bool _isClosePressed;
+    private bool _isPrevHovered;
+    private bool _isPrevPressed;
+    private bool _isNextHovered;
+    private bool _isNextPressed;
     private bool _isPillHovered;
     private bool _isPillPressed;
 
@@ -95,6 +105,15 @@ public sealed partial class MainWindow : Window
             @"Assets\dotwinuigui.ico");
 
         BuildVectorChrome();
+        LoadWatermarkLogo();
+
+        _calendarView = new CalendarView();
+        _calendarView.MonthYearChanged += (_, _) => SyncHeaderCalendarText();
+        BodyContentArea.Content = _calendarView;
+        ActionButtonClicked += (_, _) => _calendarView.JumpToTodayAndGlitter();
+
+        SyncHeaderCalendarText();
+        UpdateNavButtonsVisuals();
         UpdateCloseButtonVisuals();
         UpdatePillButtonVisuals();
 
@@ -148,10 +167,75 @@ public sealed partial class MainWindow : Window
         _isDisposed = true;
         _pillAnimTimer.Stop();
         _clickThroughTimer.Stop();
+        _calendarView.DisposeTimers();
         if (_captureTarget == CaptureTarget.HeaderDrag)
         {
             NativeWindowHelper.ReleaseCapture();
         }
+    }
+
+    private void LoadWatermarkLogo()
+    {
+        const string resourceName = "dotwinuigui.Assets.dotwinuigui.png";
+        using Stream? stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName);
+        if (stream is not null)
+        {
+            var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            ms.Position = 0;
+
+            var bitmap = new BitmapImage();
+            bitmap.SetSource(ms.AsRandomAccessStream());
+            WatermarkImage.Source = bitmap;
+            return;
+        }
+
+        string filePath = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "dotwinuigui.png");
+        if (File.Exists(filePath))
+        {
+            WatermarkImage.Source = new BitmapImage(new Uri(filePath));
+        }
+    }
+
+    private void SyncHeaderCalendarText()
+    {
+        MonthTitleText.Text = _calendarView.DisplayMonthTitle;
+        YearTitleText.Text = _calendarView.DisplayYearTitle;
+    }
+
+    private void UpdateNavButtonsVisuals()
+    {
+        UpdateNavButtonVisual(PrevMonthCircle, PrevMonthChevron, _isPrevHovered, _isPrevPressed);
+        UpdateNavButtonVisual(NextMonthCircle, NextMonthChevron, _isNextHovered, _isNextPressed);
+    }
+
+    private static void UpdateNavButtonVisual(Ellipse circle, Polyline chevron, bool isHovered, bool isPressed)
+    {
+        if (isPressed)
+        {
+            circle.Visibility = Visibility.Visible;
+            circle.Fill = new SolidColorBrush(CalendarPopupTheme.NavPressedFill);
+            circle.StrokeThickness = 0;
+            circle.Stroke = null;
+        }
+        else if (isHovered)
+        {
+            circle.Visibility = Visibility.Visible;
+            circle.Fill = new SolidColorBrush(CalendarPopupTheme.NavHoverFill);
+            circle.StrokeThickness = 1.0;
+            circle.Stroke = new SolidColorBrush(CalendarPopupTheme.NavHoverBorder);
+        }
+        else
+        {
+            circle.Visibility = Visibility.Collapsed;
+        }
+
+        Color stroke = isPressed
+            ? CalendarPopupTheme.NavStrokePressed
+            : isHovered
+                ? CalendarPopupTheme.NavStrokeHover
+                : CalendarPopupTheme.NavStrokeNormal;
+        chevron.Stroke = new SolidColorBrush(stroke);
     }
 
     private void BuildVectorChrome()
@@ -719,6 +803,90 @@ public sealed partial class MainWindow : Window
         NativeWindowHelper.SetClickThrough(_hwnd, !insideChrome);
     }
 
+    private void OnPrevMonthPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        NativeWindowHelper.SetClickThrough(_hwnd, false);
+        _isPrevHovered = true;
+        UpdateNavButtonsVisuals();
+    }
+
+    private void OnPrevMonthPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _isPrevHovered = false;
+        _isPrevPressed = false;
+        UpdateNavButtonsVisuals();
+    }
+
+    private void OnPrevMonthPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.GetCurrentPoint(PrevMonthButton).Properties.IsLeftButtonPressed)
+        {
+            _isPrevHovered = true;
+            _isPrevPressed = true;
+            UpdateNavButtonsVisuals();
+        }
+    }
+
+    private void OnPrevMonthPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        _isPrevPressed = false;
+        UpdateNavButtonsVisuals();
+    }
+
+    private void OnPrevMonthPointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _isPrevPressed = false;
+        _isPrevHovered = false;
+        UpdateNavButtonsVisuals();
+    }
+
+    private void OnPrevMonthButtonClick(object sender, RoutedEventArgs e)
+    {
+        _calendarView.NavigateMonth(-1);
+    }
+
+    private void OnNextMonthPointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        NativeWindowHelper.SetClickThrough(_hwnd, false);
+        _isNextHovered = true;
+        UpdateNavButtonsVisuals();
+    }
+
+    private void OnNextMonthPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _isNextHovered = false;
+        _isNextPressed = false;
+        UpdateNavButtonsVisuals();
+    }
+
+    private void OnNextMonthPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.GetCurrentPoint(NextMonthButton).Properties.IsLeftButtonPressed)
+        {
+            _isNextHovered = true;
+            _isNextPressed = true;
+            UpdateNavButtonsVisuals();
+        }
+    }
+
+    private void OnNextMonthPointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        _isNextPressed = false;
+        UpdateNavButtonsVisuals();
+    }
+
+    private void OnNextMonthPointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        _isNextPressed = false;
+        _isNextHovered = false;
+        UpdateNavButtonsVisuals();
+    }
+
+    private void OnNextMonthButtonClick(object sender, RoutedEventArgs e)
+    {
+        _calendarView.NavigateMonth(1);
+    }
+
     private void OnCloseButtonPointerEntered(object sender, PointerRoutedEventArgs e)
     {
         NativeWindowHelper.SetClickThrough(_hwnd, false);
@@ -856,6 +1024,32 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (_captureTarget == CaptureTarget.PrevMonthButton)
+        {
+            bool nowInside = CalendarPopupTheme.HitTestPrevMonthButton(pos);
+            if (_isPrevPressed != nowInside || _isPrevHovered != nowInside)
+            {
+                _isPrevPressed = nowInside;
+                _isPrevHovered = nowInside;
+                UpdateNavButtonsVisuals();
+            }
+            e.Handled = true;
+            return;
+        }
+
+        if (_captureTarget == CaptureTarget.NextMonthButton)
+        {
+            bool nowInside = CalendarPopupTheme.HitTestNextMonthButton(pos);
+            if (_isNextPressed != nowInside || _isNextHovered != nowInside)
+            {
+                _isNextPressed = nowInside;
+                _isNextHovered = nowInside;
+                UpdateNavButtonsVisuals();
+            }
+            e.Handled = true;
+            return;
+        }
+
         if (_captureTarget == CaptureTarget.PillButton)
         {
             bool nowInside = CalendarPopupTheme.HitTestPillButton(pos, _isPillPressed);
@@ -875,6 +1069,15 @@ public sealed partial class MainWindow : Window
         {
             _isCloseHovered = closeHover;
             UpdateCloseButtonVisuals();
+        }
+
+        bool prevHover = CalendarPopupTheme.HitTestPrevMonthButton(pos);
+        bool nextHover = CalendarPopupTheme.HitTestNextMonthButton(pos);
+        if (prevHover != _isPrevHovered || nextHover != _isNextHovered)
+        {
+            _isPrevHovered = prevHover;
+            _isNextHovered = nextHover;
+            UpdateNavButtonsVisuals();
         }
 
         bool pillHover = CalendarPopupTheme.HitTestPillButton(pos, _isPillPressed);
@@ -900,6 +1103,15 @@ public sealed partial class MainWindow : Window
             _isCloseHovered = false;
             _isClosePressed = false;
             UpdateCloseButtonVisuals();
+        }
+
+        if (_isPrevHovered || _isPrevPressed || _isNextHovered || _isNextPressed)
+        {
+            _isPrevHovered = false;
+            _isPrevPressed = false;
+            _isNextHovered = false;
+            _isNextPressed = false;
+            UpdateNavButtonsVisuals();
         }
 
         if (_isPillHovered || _isPillPressed)
@@ -928,6 +1140,28 @@ public sealed partial class MainWindow : Window
             _isClosePressed = true;
             RootGrid.CapturePointer(e.Pointer);
             UpdateCloseButtonVisuals();
+            e.Handled = true;
+            return;
+        }
+
+        if (CalendarPopupTheme.HitTestPrevMonthButton(pos))
+        {
+            _captureTarget = CaptureTarget.PrevMonthButton;
+            _isPrevHovered = true;
+            _isPrevPressed = true;
+            RootGrid.CapturePointer(e.Pointer);
+            UpdateNavButtonsVisuals();
+            e.Handled = true;
+            return;
+        }
+
+        if (CalendarPopupTheme.HitTestNextMonthButton(pos))
+        {
+            _captureTarget = CaptureTarget.NextMonthButton;
+            _isNextHovered = true;
+            _isNextPressed = true;
+            RootGrid.CapturePointer(e.Pointer);
+            UpdateNavButtonsVisuals();
             e.Handled = true;
             return;
         }
@@ -991,6 +1225,36 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (completed == CaptureTarget.PrevMonthButton)
+        {
+            bool clicked = _isPrevPressed && CalendarPopupTheme.HitTestPrevMonthButton(pos);
+            _isPrevPressed = false;
+            _isPrevHovered = CalendarPopupTheme.HitTestPrevMonthButton(pos);
+            UpdateNavButtonsVisuals();
+            e.Handled = true;
+
+            if (clicked)
+            {
+                _calendarView.NavigateMonth(-1);
+            }
+            return;
+        }
+
+        if (completed == CaptureTarget.NextMonthButton)
+        {
+            bool clicked = _isNextPressed && CalendarPopupTheme.HitTestNextMonthButton(pos);
+            _isNextPressed = false;
+            _isNextHovered = CalendarPopupTheme.HitTestNextMonthButton(pos);
+            UpdateNavButtonsVisuals();
+            e.Handled = true;
+
+            if (clicked)
+            {
+                _calendarView.NavigateMonth(1);
+            }
+            return;
+        }
+
         if (completed == CaptureTarget.PillButton)
         {
             bool clicked = _isPillPressed && CalendarPopupTheme.HitTestPillButton(pos, isPressed: true);
@@ -1016,8 +1280,11 @@ public sealed partial class MainWindow : Window
 
         _captureTarget = CaptureTarget.None;
         _isClosePressed = false;
+        _isPrevPressed = false;
+        _isNextPressed = false;
         _isPillPressed = false;
         UpdateCloseButtonVisuals();
+        UpdateNavButtonsVisuals();
         UpdatePillButtonVisuals();
     }
 

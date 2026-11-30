@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <Resource Include="Assets\dotwpfgui.ico" />
+    <Resource Include="Assets\dotwpfgui.png" />
   </ItemGroup>
 
 </Project>

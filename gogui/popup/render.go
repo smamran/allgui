@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
@@ -15,11 +16,18 @@ import (
 type RenderState struct {
 	CloseHovered bool
 	ClosePressed bool
+	PrevHovered  bool
+	PrevPressed  bool
+	NextHovered  bool
+	NextPressed  bool
 	PillHovered  bool
 	PillPressed  bool
 	// PillHoverT animates smoothly in [0, 1] (~140ms) between normal and hover colors.
-	PillHoverT float64
-	PillLabel  string
+	PillHoverT  float64
+	PillLabel   string
+	HeaderMonth string
+	HeaderYear  string
+	Now         time.Time
 }
 
 // ContentHooks exposes modular hooks for rendering and hit-testing inside ContentRect (56, 140, 380, 385).
@@ -29,19 +37,46 @@ type ContentHooks struct {
 	OnContentDown  func(x, y float64, contentRect gfx.Rect) bool
 	OnContentMove  func(x, y float64, contentRect gfx.Rect) bool
 	OnContentUp    func(x, y float64, contentRect gfx.Rect) bool
+	OnContentLeave func() bool
+	OnDPIChanged   func(dpi uint32)
 }
 
-// LoadPillFont loads Segoe UI Semibold at 11pt (96 DPI, ~14.67px) from Windows system fonts.
-func LoadPillFont() (font.Face, error) {
+// Fonts holds the preloaded TrueType font faces used across the popup chrome.
+type Fonts struct {
+	Pill  font.Face
+	Month font.Face
+	Year  font.Face
+}
+
+// Close releases all loaded font faces.
+func (f Fonts) Close() {
+	for _, face := range []font.Face{f.Pill, f.Month, f.Year} {
+		if face != nil {
+			face.Close()
+		}
+	}
+}
+
+func loadFontTTF(bold bool) (*opentype.Font, error) {
 	winDir := os.Getenv("WINDIR")
 	if winDir == "" {
 		winDir = `C:\Windows`
 	}
-	candidates := []string{
-		filepath.Join(winDir, "Fonts", "seguisb.ttf"),
-		filepath.Join(winDir, "Fonts", "segoeui.ttf"),
-		filepath.Join(winDir, "Fonts", "arialbd.ttf"),
-		filepath.Join(winDir, "Fonts", "arial.ttf"),
+	var candidates []string
+	if bold {
+		candidates = []string{
+			filepath.Join(winDir, "Fonts", "segoeuib.ttf"),
+			filepath.Join(winDir, "Fonts", "seguisb.ttf"),
+			filepath.Join(winDir, "Fonts", "arialbd.ttf"),
+			filepath.Join(winDir, "Fonts", "arial.ttf"),
+		}
+	} else {
+		candidates = []string{
+			filepath.Join(winDir, "Fonts", "seguisb.ttf"),
+			filepath.Join(winDir, "Fonts", "segoeui.ttf"),
+			filepath.Join(winDir, "Fonts", "arialbd.ttf"),
+			filepath.Join(winDir, "Fonts", "arial.ttf"),
+		}
 	}
 	var fontData []byte
 	var err error
@@ -54,27 +89,104 @@ func LoadPillFont() (font.Face, error) {
 	if err != nil {
 		return nil, err
 	}
-	ttf, err := opentype.Parse(fontData)
+	return opentype.Parse(fontData)
+}
+
+// LoadSystemFontDPI loads a Segoe UI font face (bold or semibold) at sizePt for the target DPI.
+func LoadSystemFontDPI(bold bool, sizePt, dpi float64) (font.Face, error) {
+	if dpi <= 0 {
+		dpi = 96.0
+	}
+	ttf, err := loadFontTTF(bold)
 	if err != nil {
 		return nil, err
 	}
 	return opentype.NewFace(ttf, &opentype.FaceOptions{
-		Size:    11.0,
-		DPI:     96.0,
+		Size:    sizePt,
+		DPI:     dpi,
 		Hinting: font.HintingFull,
 	})
 }
 
-// RenderFrame renders the complete layered popup card into canvas.
-func RenderFrame(canvas *gfx.Canvas, state RenderState, pillFont font.Face, hooks ContentHooks) {
-	canvas.Clear()
+// LoadSystemFont loads a Segoe UI font face (bold or semibold) at sizePt (96 DPI).
+func LoadSystemFont(bold bool, sizePt float64) (font.Face, error) {
+	return LoadSystemFontDPI(bold, sizePt, 96.0)
+}
 
+// LoadPillFont loads Segoe UI Semibold at 11pt (96 DPI, ~14.67px) from Windows system fonts.
+func LoadPillFont() (font.Face, error) {
+	return LoadSystemFont(false, 11.0)
+}
+
+// LoadFonts loads the popup pill, month, and year font faces at 96 DPI from Windows system fonts.
+func LoadFonts() (Fonts, error) {
+	return LoadFontsForDPI(96.0)
+}
+
+// LoadFontsForDPI loads the popup pill, month, and year font faces scaled for the given DPI.
+func LoadFontsForDPI(dpi float64) (Fonts, error) {
+	if dpi <= 0 {
+		dpi = 96.0
+	}
+	semiTTF, err := loadFontTTF(false)
+	if err != nil {
+		return Fonts{}, err
+	}
+	boldTTF, err := loadFontTTF(true)
+	if err != nil {
+		return Fonts{}, err
+	}
+	pill, err := opentype.NewFace(semiTTF, &opentype.FaceOptions{Size: 11.0, DPI: dpi, Hinting: font.HintingFull})
+	if err != nil {
+		return Fonts{}, err
+	}
+	month, err := opentype.NewFace(boldTTF, &opentype.FaceOptions{Size: 14.5, DPI: dpi, Hinting: font.HintingFull})
+	if err != nil {
+		pill.Close()
+		return Fonts{}, err
+	}
+	year, err := opentype.NewFace(boldTTF, &opentype.FaceOptions{Size: 19.5, DPI: dpi, Hinting: font.HintingFull})
+	if err != nil {
+		pill.Close()
+		month.Close()
+		return Fonts{}, err
+	}
+	return Fonts{Pill: pill, Month: month, Year: year}, nil
+}
+
+// RenderBase renders the static popup card backdrop (shadow, dark body, crimson header, binding rings).
+func RenderBase(canvas *gfx.Canvas) {
+	canvas.Clear()
 	paintCardShadow(canvas)
-	paintMainBody(canvas, state, hooks)
+	paintMainBodyBase(canvas)
 	paintRedHeader(canvas)
 	paintBindingRings(canvas)
+}
+
+// RenderFrame renders the complete layered popup card into canvas.
+func RenderFrame(canvas *gfx.Canvas, state RenderState, pillFont font.Face, hooks ContentHooks) {
+	RenderFrameWithFonts(canvas, state, Fonts{Pill: pillFont, Month: pillFont, Year: pillFont}, hooks)
+}
+
+// RenderFrameWithFonts renders the complete layered popup card using explicit header and pill fonts.
+func RenderFrameWithFonts(canvas *gfx.Canvas, state RenderState, fonts Fonts, hooks ContentHooks) {
+	RenderBase(canvas)
+	renderOverlay(canvas, state, fonts, hooks)
+}
+
+// RenderWithBase copies a pre-rendered static base canvas and paints only dynamic layers on top.
+func RenderWithBase(canvas, base *gfx.Canvas, state RenderState, fonts Fonts, hooks ContentHooks) {
+	canvas.CopyFrom(base)
+	renderOverlay(canvas, state, fonts, hooks)
+}
+
+func renderOverlay(canvas *gfx.Canvas, state RenderState, fonts Fonts, hooks ContentHooks) {
+	if hooks.PaintContent != nil {
+		hooks.PaintContent(canvas, ContentRect, state)
+	}
+	paintHeaderControls(canvas, state, fonts)
 	paintCloseButton(canvas, state)
-	paintPillButton(canvas, state, pillFont)
+	paintPillButton(canvas, state, fonts.Pill)
 }
 
 func paintCardShadow(canvas *gfx.Canvas) {
@@ -100,7 +212,7 @@ func paintCardShadow(canvas *gfx.Canvas) {
 	}
 }
 
-func paintMainBody(canvas *gfx.Canvas, state RenderState, hooks ContentHooks) {
+func paintMainBodyBase(canvas *gfx.Canvas) {
 	bodyRadii := gfx.Radii{BR: CardRadius, BL: CardRadius}
 	bodyGrad := gfx.VerticalGradient(BodyRect.Y, BodyRect.Bottom(), []gfx.Stop{
 		{Pos: 0.0, Color: gfx.Hex(0x131418)},
@@ -135,10 +247,6 @@ func paintMainBody(canvas *gfx.Canvas, state RenderState, hooks ContentHooks) {
 		bodyClip,
 		gfx.Solid(gfx.RGBA(255, 255, 255, 20)),
 	)
-
-	if hooks.PaintContent != nil {
-		hooks.PaintContent(canvas, ContentRect, state)
-	}
 }
 
 func paintRedHeader(canvas *gfx.Canvas) {
@@ -261,6 +369,53 @@ func paintBindingRings(canvas *gfx.Canvas) {
 			gfx.Solid(gfx.RGBA(18, 20, 24, 150)),
 		)
 	}
+}
+
+func paintHeaderControls(canvas *gfx.Canvas, state RenderState, fonts Fonts) {
+	paintHeaderNavButton(canvas, PrevMonthRect, -1, state.PrevHovered, state.PrevPressed)
+	paintHeaderNavButton(canvas, NextMonthRect, +1, state.NextHovered, state.NextPressed)
+
+	monthFace := fonts.Month
+	if monthFace == nil {
+		monthFace = fonts.Pill
+	}
+	if state.HeaderMonth != "" && monthFace != nil {
+		canvas.DrawTextCentered(MonthLabelRect.Translate(0, 1.0), monthFace, state.HeaderMonth, gfx.RGBA(0, 0, 0, 75))
+		canvas.DrawTextCentered(MonthLabelRect, monthFace, state.HeaderMonth, gfx.RGBA(255, 255, 255, 248))
+	}
+
+	yearFace := fonts.Year
+	if yearFace == nil {
+		yearFace = monthFace
+	}
+	if state.HeaderYear != "" && yearFace != nil {
+		canvas.DrawTextRight(YearLabelRect.Translate(0, 1.0), yearFace, state.HeaderYear, gfx.RGBA(0, 0, 0, 75))
+		canvas.DrawTextRight(YearLabelRect, yearFace, state.HeaderYear, gfx.RGBA(255, 255, 255, 248))
+	}
+}
+
+func paintHeaderNavButton(canvas *gfx.Canvas, r gfx.Rect, dir int, hovered, pressed bool) {
+	rad := gfx.UniformRadii(HeaderNavRadius)
+	if pressed {
+		canvas.FillRoundedRect(r, rad, gfx.Solid(gfx.RGBA(0, 0, 0, 105)))
+	} else if hovered {
+		canvas.FillRoundedRect(r, rad, gfx.Solid(gfx.RGBA(0, 0, 0, 60)))
+		canvas.StrokeRoundedRect(r.Inset(0.5), gfx.UniformRadii(HeaderNavRadius-0.5), 1.0, nil, gfx.Solid(gfx.RGBA(255, 255, 255, 50)))
+	} else {
+		canvas.FillRoundedRect(r, rad, gfx.Solid(gfx.RGBA(0, 0, 0, 28)))
+		canvas.StrokeRoundedRect(r.Inset(0.5), gfx.UniformRadii(HeaderNavRadius-0.5), 1.0, nil, gfx.Solid(gfx.RGBA(255, 255, 255, 24)))
+	}
+
+	cx := r.CenterX()
+	cy := r.CenterY()
+	var alpha uint8 = 225
+	if pressed {
+		cy += 0.5
+		alpha = 255
+	} else if hovered {
+		alpha = 255
+	}
+	canvas.StrokeChevron(cx, cy, 3.2, 5.4, 1.9, dir, gfx.RGBA(255, 255, 255, alpha))
 }
 
 func paintCloseButton(canvas *gfx.Canvas, state RenderState) {

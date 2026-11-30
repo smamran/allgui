@@ -1,10 +1,22 @@
 const fs = require('fs');
 const path = require('path');
 
-const srcHtml = path.resolve(__dirname, '..', 'src', 'renderer', 'index.html');
-const dstDir = path.resolve(__dirname, '..', 'dist', 'renderer');
-const dstHtml = path.join(dstDir, 'index.html');
+const rootDir = path.resolve(__dirname, '..');
+const dstDir = path.join(rootDir, 'dist', 'renderer');
+
+const assetsToCopy = [
+  {
+    src: path.join(rootDir, 'src', 'renderer', 'index.html'),
+    dst: path.join(dstDir, 'index.html'),
+  },
+  {
+    src: path.join(rootDir, 'assets', 'electrongui.png'),
+    dst: path.join(dstDir, 'electrongui.png'),
+  },
+];
 
 fs.mkdirSync(dstDir, { recursive: true });
-fs.copyFileSync(srcHtml, dstHtml);
-console.log(`Copied ${srcHtml} -> ${dstHtml}`);
+for (const { src, dst } of assetsToCopy) {
+  fs.copyFileSync(src, dst);
+  console.log(`Copied ${src} -> ${dst}`);
+}

@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\dotwinformgui.ico" Condition="Exists('Assets\dotwinformgui.ico')" />
+    <EmbeddedResource Include="Assets\dotwinformgui.png" Condition="Exists('Assets\dotwinformgui.png')" />
   </ItemGroup>
 
 </Project>

@@ -75,6 +75,8 @@ bool PopupWindow::Create(HINSTANCE instance, int cmdShow) {
         return false;
     }
 
+    instance_ = instance;
+
     const POINT pos = config_.initialPosition.value_or(
         ComputeCenteredWorkAreaPosition(LayoutMetrics::kWindowWidth, LayoutMetrics::kWindowHeight)
     );
@@ -96,8 +98,11 @@ bool PopupWindow::Create(HINSTANCE instance, int cmdShow) {
 
     if (!hwnd_) {
         surface_.Destroy();
+        instance_ = nullptr;
         return false;
     }
+
+    OnWindowCreated();
 
     // Present the initial transparent layered frame before showing to avoid flicker.
     RenderAndPresent(&pos);
@@ -128,8 +133,18 @@ void PopupWindow::SetPillLabel(std::wstring label) {
     Invalidate();
 }
 
+void PopupWindow::OnWindowCreated() {}
+
+void PopupWindow::OnWindowDestroy() {}
+
+void PopupWindow::PaintHeaderContent(Gdiplus::Graphics& /*graphics*/, Gdiplus::RectF /*headerRect*/) {}
+
 void PopupWindow::PaintContent(Gdiplus::Graphics& /*graphics*/, Gdiplus::RectF /*contentRect*/) {
     // Intentionally empty by default; override to render calendar grids, dates, or cells.
+}
+
+int PopupWindow::HitTestHeader(Gdiplus::Point /*pt*/) const {
+    return -1;
 }
 
 int PopupWindow::HitTestContent(Gdiplus::Point /*pt*/) const {
@@ -137,6 +152,24 @@ int PopupWindow::HitTestContent(Gdiplus::Point /*pt*/) const {
 }
 
 void PopupWindow::OnContentClick(Gdiplus::Point /*pt*/, int /*itemId*/) {}
+
+void PopupWindow::OnPillClick() {
+    if (config_.onPillClick) {
+        config_.onPillClick();
+    }
+}
+
+bool PopupWindow::OnTimerTick(UINT_PTR /*timerId*/) {
+    return false;
+}
+
+bool PopupWindow::OnKeyDown(WPARAM virtualKey) {
+    if (virtualKey == VK_ESCAPE) {
+        Close();
+        return true;
+    }
+    return false;
+}
 
 LRESULT CALLBACK PopupWindow::WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     PopupWindow* self = nullptr;
@@ -188,8 +221,7 @@ LRESULT PopupWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_KEYDOWN:
-            if (wParam == VK_ESCAPE) {
-                Close();
+            if (OnKeyDown(wParam)) {
                 return 0;
             }
             break;
@@ -200,7 +232,9 @@ LRESULT PopupWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 GetCursorPos(&cursorScreen);
                 ScreenToClient(hwnd_, &cursorScreen);
                 const HitZone zone = HitTest(Gdiplus::Point(cursorScreen.x, cursorScreen.y));
-                const LPCWSTR cursorId = (zone == HitZone::CloseButton || zone == HitZone::PillButton)
+                const LPCWSTR cursorId = (zone == HitZone::CloseButton ||
+                                          zone == HitZone::PillButton ||
+                                          zone == HitZone::Content)
                     ? IDC_HAND
                     : IDC_ARROW;
                 SetCursor(LoadCursorW(nullptr, cursorId));
@@ -212,6 +246,7 @@ LRESULT PopupWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 1;
 
         case WM_DESTROY: {
+            OnWindowDestroy();
             if (pillAnimActive_) {
                 KillTimer(hwnd_, kHoverTimerId);
                 pillAnimActive_ = false;
@@ -252,8 +287,15 @@ PopupWindow::HitZone PopupWindow::HitTest(Gdiplus::Point pt, int* outContentId) 
         return HitZone::PillButton;
     }
 
-    // Check red header drag region (excluding close button already handled above).
+    // Check red header interactive controls first, then fallback to header drag region.
     if (HitTestTopRoundedRect(LayoutMetrics::HeaderRect(), LayoutMetrics::kCardRadius, pt)) {
+        const int headerItemId = HitTestHeader(pt);
+        if (headerItemId >= 0) {
+            if (outContentId) {
+                *outContentId = headerItemId;
+            }
+            return HitZone::Content;
+        }
         return HitZone::HeaderDrag;
     }
 
@@ -295,10 +337,12 @@ void PopupWindow::OnMouseMove(Gdiplus::Point pt) {
         return;
     }
 
-    const HitZone hit = HitTest(pt);
+    int hitId = -1;
+    const HitZone hit = HitTest(pt, &hitId);
 
     if (pressedZone_ != HitZone::None) {
-        const bool inside = (hit == pressedZone_);
+        const bool inside = (hit == pressedZone_) &&
+            (pressedZone_ != HitZone::Content || hitId == pressedItemId_);
         if (inside != isPressedInside_) {
             isPressedInside_ = inside;
             RenderAndPresent();
@@ -306,12 +350,16 @@ void PopupWindow::OnMouseMove(Gdiplus::Point pt) {
         return;
     }
 
-    if (hit != hoveredZone_) {
+    const int nextHoverId = (hit == HitZone::Content) ? hitId : -1;
+    if (hit != hoveredZone_ || nextHoverId != hoveredItemId_) {
         const HitZone prevHover = hoveredZone_;
+        const int prevHoverId = hoveredItemId_;
         hoveredZone_ = hit;
+        hoveredItemId_ = nextHoverId;
         UpdatePillAnimation(hoveredZone_ == HitZone::PillButton);
         if (prevHover == HitZone::CloseButton || hoveredZone_ == HitZone::CloseButton ||
-            prevHover == HitZone::PillButton || hoveredZone_ == HitZone::PillButton) {
+            prevHover == HitZone::PillButton || hoveredZone_ == HitZone::PillButton ||
+            prevHoverId != hoveredItemId_) {
             RenderAndPresent();
         }
     }
@@ -319,11 +367,13 @@ void PopupWindow::OnMouseMove(Gdiplus::Point pt) {
 
 void PopupWindow::OnMouseLeave() {
     isTrackingMouse_ = false;
-    if (pressedZone_ == HitZone::None && hoveredZone_ != HitZone::None) {
+    if (pressedZone_ == HitZone::None && (hoveredZone_ != HitZone::None || hoveredItemId_ != -1)) {
         const HitZone prevHover = hoveredZone_;
+        const int prevHoverId = hoveredItemId_;
         hoveredZone_ = HitZone::None;
+        hoveredItemId_ = -1;
         UpdatePillAnimation(false);
-        if (prevHover == HitZone::CloseButton || prevHover == HitZone::PillButton) {
+        if (prevHover == HitZone::CloseButton || prevHover == HitZone::PillButton || prevHoverId != -1) {
             RenderAndPresent();
         }
     }
@@ -333,10 +383,12 @@ void PopupWindow::OnLButtonDown(Gdiplus::Point pt) {
     int contentId = -1;
     const HitZone hit = HitTest(pt, &contentId);
 
-    if (hit == HitZone::CloseButton || hit == HitZone::PillButton) {
+    if (hit == HitZone::CloseButton || hit == HitZone::PillButton || hit == HitZone::Content) {
         pressedZone_ = hit;
+        pressedItemId_ = (hit == HitZone::Content) ? contentId : -1;
         isPressedInside_ = true;
         hoveredZone_ = hit;
+        hoveredItemId_ = pressedItemId_;
         SetCapture(hwnd_);
         RenderAndPresent();
         return;
@@ -351,10 +403,6 @@ void PopupWindow::OnLButtonDown(Gdiplus::Point pt) {
         SetCapture(hwnd_);
         return;
     }
-
-    if (hit == HitZone::Content && contentId >= 0) {
-        OnContentClick(pt, contentId);
-    }
 }
 
 void PopupWindow::OnLButtonUp(Gdiplus::Point pt) {
@@ -368,25 +416,37 @@ void PopupWindow::OnLButtonUp(Gdiplus::Point pt) {
 
     if (pressedZone_ != HitZone::None) {
         const HitZone releasedFrom = pressedZone_;
-        const HitZone hit = HitTest(pt);
-        const bool fireClick = (hit == releasedFrom);
+        const int releasedItemId = pressedItemId_;
+        int hitId = -1;
+        const HitZone hit = HitTest(pt, &hitId);
+        const bool fireClick = (hit == releasedFrom) &&
+            (releasedFrom != HitZone::Content || hitId == releasedItemId);
 
         pressedZone_ = HitZone::None;
+        pressedItemId_ = -1;
         isPressedInside_ = false;
         if (GetCapture() == hwnd_) {
             ReleaseCapture();
         }
 
         hoveredZone_ = hit;
+        hoveredItemId_ = (hit == HitZone::Content) ? hitId : -1;
         UpdatePillAnimation(hoveredZone_ == HitZone::PillButton);
-        RenderAndPresent();
 
         if (fireClick) {
             if (releasedFrom == HitZone::CloseButton) {
                 Close();
-            } else if (releasedFrom == HitZone::PillButton && config_.onPillClick) {
-                config_.onPillClick();
+                return;
             }
+            if (releasedFrom == HitZone::PillButton) {
+                OnPillClick();
+            } else if (releasedFrom == HitZone::Content && releasedItemId >= 0) {
+                OnContentClick(pt, releasedItemId);
+            }
+        }
+
+        if (hwnd_) {
+            RenderAndPresent();
         }
     }
 }
@@ -395,6 +455,7 @@ void PopupWindow::OnCaptureChanged() {
     const bool needsRedraw = (pressedZone_ != HitZone::None && isPressedInside_);
     isDragging_ = false;
     pressedZone_ = HitZone::None;
+    pressedItemId_ = -1;
     isPressedInside_ = false;
     if (needsRedraw && hwnd_) {
         RenderAndPresent();
@@ -418,6 +479,9 @@ void PopupWindow::UpdatePillAnimation(bool targetHovered) {
 }
 
 void PopupWindow::OnTimer(UINT_PTR timerId) {
+    if (OnTimerTick(timerId)) {
+        return;
+    }
     if (timerId != kHoverTimerId || !pillAnimActive_) {
         return;
     }
@@ -530,13 +594,14 @@ void PopupWindow::PaintBody(Gdiplus::Graphics& g) {
     Gdiplus::Pen borderPen(Gdiplus::Color(20, 255, 255, 255), 1.0f);
     g.DrawPath(&borderPen, &borderPath);
 
-    // Clean extensibility hook for custom content inside (56, 140, 380, 385).
+    // Clean extensibility hook for custom content inside (56, 140, 380, 385), clipped to body.
     const Gdiplus::GraphicsState saved = g.Save();
+    g.SetClip(&bodyPath);
     PaintContent(g, LayoutMetrics::ContentRect());
     g.Restore(saved);
 }
 
-void PopupWindow::PaintHeader(Gdiplus::Graphics& g) const {
+void PopupWindow::PaintHeader(Gdiplus::Graphics& g) {
     const auto header = LayoutMetrics::HeaderRect();
 
     Gdiplus::GraphicsPath headerPath;
@@ -576,6 +641,12 @@ void PopupWindow::PaintHeader(Gdiplus::Graphics& g) const {
     // Bottom divider seam at y = 123.5 (1.2px stroke) in RGBA(0, 0, 0, 165).
     Gdiplus::Pen seamPen(Gdiplus::Color(165, 0, 0, 0), 1.2f);
     g.DrawLine(&seamPen, header.X, header.GetBottom() - 0.5f, header.GetRight(), header.GetBottom() - 0.5f);
+
+    // Custom header controls (month name, navigation arrows, year) inside header band.
+    const Gdiplus::GraphicsState saved = g.Save();
+    g.SetClip(&headerPath);
+    PaintHeaderContent(g, header);
+    g.Restore(saved);
 }
 
 void PopupWindow::PaintRings(Gdiplus::Graphics& g) const {

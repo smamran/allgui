@@ -83,8 +83,88 @@ export const CONTENT_RECT: Rect = {
   x: 56,
   y: 140,
   width: 380,
-  height: 385,
+  height: 384,
 };
+
+export const HEADER_NAV_SPEC = {
+  prevButtonRect: {
+    x: 52,
+    y: 86,
+    width: 26,
+    height: 26,
+  } as Rect,
+  nextButtonRect: {
+    x: 210,
+    y: 86,
+    width: 26,
+    height: 26,
+  } as Rect,
+  buttonRadius: 13,
+  chevronHalfW: 3.5,
+  chevronHalfH: 5.5,
+  chevronStrokeWidth: 2.0,
+  hoverFill: rgba(0, 0, 0, 56),
+  hoverBorder: rgba(255, 255, 255, 65),
+  pressedFill: rgba(0, 0, 0, 96),
+  pressedOffsetY: 0.5,
+  chevronNormal: rgba(255, 255, 255, 225),
+  chevronHover: rgba(255, 255, 255, 255),
+  chevronPressed: '#FFE24D',
+  monthCenterX: 144,
+  textCenterY: 99.5,
+  monthFont: '700 17px "Segoe UI", system-ui, -apple-system, sans-serif',
+  yearRightX: 404,
+  yearFont: '700 22px "Segoe UI", system-ui, -apple-system, sans-serif',
+  textColor: '#FFFFFF',
+  textShadowColor: rgba(0, 0, 0, 90),
+} as const;
+
+export const WATERMARK_SPEC = {
+  centerX: 246,
+  centerY: 335,
+  size: 180,
+  opacity: 0.12,
+  src: './electrongui.png',
+} as const;
+
+export const CALENDAR_SPEC = {
+  columns: 7,
+  rows: 6,
+  weekdayLabels: ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const,
+  weekdayRowTop: 140,
+  weekdayRowHeight: 28,
+  weekdayFont: '700 11px "Segoe UI", system-ui, -apple-system, sans-serif',
+  dividerY: 173.5,
+  dividerColor: rgba(255, 255, 255, 16),
+  gridTop: 180,
+  cellHeight: 57,
+  cellWidth: 380 / 7,
+  pillSize: 44,
+  pillRadius: 13,
+  dayFont: '600 15px "Segoe UI", system-ui, -apple-system, sans-serif',
+  todayFont: '700 15px "Segoe UI", system-ui, -apple-system, sans-serif',
+  sundayColor: '#F87171',
+  regularColor: '#F1F4F9',
+  mutedWeekdayColor: '#98A0B3',
+  hoverFill: rgba(255, 255, 255, 20),
+  hoverBorder: rgba(255, 255, 255, 34),
+  selectedFill: rgba(255, 255, 255, 28),
+  selectedBorder: rgba(255, 255, 255, 96),
+  todayAccentColor: '#FFC107',
+  todayBrightColor: '#FFE24D',
+  todayCreamColor: '#FFF8DC',
+  todayFill: rgba(255, 193, 7, 36),
+  todayFocusedFill: rgba(255, 193, 7, 62),
+  todayBorderWidth: 1.5,
+  todayFocusedBorderWidth: 2.0,
+} as const;
+
+export const GLITTER_SPEC = {
+  durationMs: 1800,
+  starCount: 24,
+  dustCount: 12,
+  colors: ['#FFF8DC', '#FFE24D', '#FFC107'] as const,
+} as const;
 
 export const CARD_SHADOW_SPEC = {
   layers: 18,

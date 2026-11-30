@@ -130,6 +130,57 @@ namespace DotGui
         public static readonly Color PillBorderColor = Color.FromArgb(110, 130, 78, 0);
         public static readonly Color PillTextColor = Color.FromArgb(0x1F, 0x15, 0x00);
 
+        // Header month/year & navigation controls (lower band y = 78..120, clear of rings and close button)
+        public static readonly RectangleF PrevButtonRect = new RectangleF(54f, 85f, 28f, 28f);
+        public static readonly RectangleF MonthLabelRect = new RectangleF(84f, 82f, 136f, 34f);
+        public static readonly RectangleF NextButtonRect = new RectangleF(222f, 85f, 28f, 28f);
+        public static readonly RectangleF YearLabelRect = new RectangleF(300f, 82f, 104f, 34f);
+
+        public static readonly Color HeaderTextColor = Color.FromArgb(248, 255, 255, 255);
+        public static readonly Color HeaderTextShadowColor = Color.FromArgb(80, 0, 0, 0);
+        public static readonly Color NavHoverFill = Color.FromArgb(48, 0, 0, 0);
+        public static readonly Color NavHoverBorder = Color.FromArgb(42, 255, 255, 255);
+        public static readonly Color NavPressedFill = Color.FromArgb(90, 0, 0, 0);
+
+        // Watermark logo
+        public static readonly PointF WatermarkCenter = new PointF(246f, 335f);
+        public const float WatermarkSize = 180f;
+        public const float WatermarkOpacity = 0.105f;
+
+        // Monthly calendar grid
+        public const int GridColumns = 7;
+        public const int GridRows = 6;
+        public static readonly RectangleF WeekdayHeaderRect = new RectangleF(56f, 142f, 380f, 24f);
+        public const float GridDividerY = 171f;
+        public static readonly RectangleF DayGridRect = new RectangleF(56f, 178f, 380f, 336f);
+        public const float DayCellPillSize = 42f;
+        public const float DayCellPillRadius = 12f;
+
+        public static readonly string[] WeekdayNames = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
+
+        public static readonly Color SundayTextColor = Color.FromArgb(0xF8, 0x71, 0x71);
+        public static readonly Color WeekdayLabelColor = Color.FromArgb(0x98, 0xA0, 0xB3);
+        public static readonly Color DayTextColor = Color.FromArgb(0xF1, 0xF4, 0xF9);
+        public static readonly Color GridDividerColor = Color.FromArgb(18, 255, 255, 255);
+
+        public static readonly Color DayHoverFill = Color.FromArgb(22, 255, 255, 255);
+        public static readonly Color DayHoverBorder = Color.FromArgb(42, 255, 255, 255);
+        public static readonly Color SundayHoverFill = Color.FromArgb(26, 248, 113, 113);
+        public static readonly Color SundayHoverBorder = Color.FromArgb(55, 248, 113, 113);
+
+        public static readonly Color SelectedDayFill = Color.FromArgb(28, 255, 255, 255);
+        public static readonly Color SelectedDayBorder = Color.FromArgb(120, 255, 255, 255);
+
+        public static readonly Color TodayAccentColor = Color.FromArgb(0xFF, 0xC1, 0x07);
+        public static readonly Color TodayTextColor = Color.FromArgb(0xFF, 0xE2, 0x4D);
+
+        // Glitter burst palette & timing
+        public const double GlitterDurationMs = 1800.0;
+        public const int GlitterFrameIntervalMs = 16;
+        public static readonly Color GlitterCreamColor = Color.FromArgb(0xFF, 0xF8, 0xDC);
+        public static readonly Color GlitterBrightGoldColor = Color.FromArgb(0xFF, 0xE2, 0x4D);
+        public static readonly Color GlitterAmberColor = Color.FromArgb(0xFF, 0xC1, 0x07);
+
         /// <summary>
         /// Creates a rounded rectangle path with uniform corner radius.
         /// </summary>

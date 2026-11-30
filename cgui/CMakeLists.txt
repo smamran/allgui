@@ -9,6 +9,7 @@ add_executable(cgui WIN32
     src/main.c
     src/window.c
     src/render.c
+    src/calendar.c
     cgui.rc
 )
 
@@ -33,6 +34,7 @@ target_link_libraries(cgui PRIVATE
     user32
     gdi32
     gdiplus
+    ole32
 )
 
 if(MSVC)

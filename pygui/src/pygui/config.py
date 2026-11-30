@@ -97,6 +97,35 @@ class PopupLayout:
     pill_radius: float = 23.0
     pill_press_offset_y: float = 1.5
 
+    # Header calendar controls (cleanly below binding rings y<=77 and clear of close x>=414)
+    nav_btn_size: float = 28.0
+    nav_btn_y: float = 85.0
+    prev_btn_x: float = 50.0
+    month_label_x: float = 80.0
+    month_label_y: float = 84.0
+    month_label_width: float = 134.0
+    month_label_height: float = 30.0
+    next_btn_x: float = 216.0
+    year_label_x: float = 318.0
+    year_label_y: float = 82.0
+    year_label_width: float = 84.0
+    year_label_height: float = 34.0
+
+    # Faded logo watermark centered inside dark card body
+    watermark_center_x: float = 246.0
+    watermark_center_y: float = 335.0
+    watermark_size: float = 180.0
+
+    # Calendar weekday row & 6x7 day grid inside content_rect (56, 140, 380, 385)
+    weekday_row_y: float = 142.0
+    weekday_row_height: float = 26.0
+    grid_divider_y: float = 172.5
+    grid_top_y: float = 178.0
+    grid_row_height: float = 56.0
+    day_pill_width: float = 42.0
+    day_pill_height: float = 40.0
+    day_pill_radius: float = 12.0
+
     @property
     def card_left(self) -> float:
         return self.pad_left
@@ -225,6 +254,35 @@ class PopupTheme:
     pill_border: int = argb(110, 130, 78, 0)
     pill_text_color: int = hex_argb("#1F1500")
 
+    # Header calendar bar
+    header_text_color: int = argb(252, 255, 255, 255)
+    header_text_shadow: int = argb(85, 65, 0, 0)
+    nav_hover_fill: int = argb(52, 0, 0, 0)
+    nav_hover_border: int = argb(44, 255, 255, 255)
+    nav_pressed_fill: int = argb(92, 0, 0, 0)
+    nav_arrow_normal: int = argb(215, 255, 255, 255)
+    nav_arrow_hover: int = argb(255, 255, 255, 255)
+    nav_arrow_pressed: int = argb(255, 255, 240, 240)
+
+    # Calendar grid
+    weekday_sun_color: int = hex_argb("#F87171")
+    weekday_color: int = hex_argb("#98A0B3")
+    grid_divider_color: int = argb(18, 255, 255, 255)
+    day_sunday_color: int = hex_argb("#F87171")
+    day_regular_color: int = hex_argb("#F1F4F9")
+    day_hover_fill: int = argb(24, 255, 255, 255)
+    day_hover_border: int = argb(42, 255, 255, 255)
+    day_selected_fill: int = argb(34, 255, 255, 255)
+    day_selected_border: int = argb(160, 241, 244, 249)
+    today_ring_color: int = hex_argb("#FFC107")
+    today_fill_color: int = argb(34, 255, 193, 7)
+    today_focus_fill: int = argb(58, 255, 193, 7)
+    today_text_color: int = hex_argb("#FFE24D")
+    today_focus_text_color: int = hex_argb("#FFF8DC")
+    glitter_cream: int = hex_argb("#FFF8DC")
+    glitter_gold: int = hex_argb("#FFE24D")
+    glitter_amber: int = hex_argb("#FFC107")
+
 
 @dataclass(slots=True)
 class PopupConfig:
@@ -236,6 +294,8 @@ class PopupConfig:
     pill_font_fallback: str = "Segoe UI"
     pill_font_size_pt: float = 11.0
     hover_anim_ms: float = 140.0
+    glitter_duration_ms: float = 1800.0
+    watermark_alpha: float = 0.12
     topmost: bool = False
     layout: PopupLayout = field(default_factory=PopupLayout)
     theme: PopupTheme = field(default_factory=PopupTheme)

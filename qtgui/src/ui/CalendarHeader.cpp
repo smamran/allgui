@@ -2,19 +2,122 @@
 #include "ui/CalendarShellTheme.h"
 #include "ui/CloseButton.h"
 
+#include <QDate>
+#include <QFont>
+#include <QFontMetrics>
 #include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QRadialGradient>
 
+namespace {
+
+class NavArrowButton final : public QAbstractButton {
+public:
+    enum class Direction { Previous, Next };
+
+    explicit NavArrowButton(Direction dir, QWidget* parent = nullptr)
+        : QAbstractButton(parent)
+        , m_direction(dir) {
+        setFixedSize(CalendarShellTheme::HeaderNavButtonSize,
+                     CalendarShellTheme::HeaderNavButtonSize);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::NoFocus);
+        setAttribute(Qt::WA_TranslucentBackground);
+        setToolTip(dir == Direction::Previous ? tr("Previous Month") : tr("Next Month"));
+    }
+
+protected:
+    void enterEvent(QEnterEvent* event) override {
+        m_hovered = true;
+        update();
+        QAbstractButton::enterEvent(event);
+    }
+
+    void leaveEvent(QEvent* event) override {
+        m_hovered = false;
+        update();
+        QAbstractButton::leaveEvent(event);
+    }
+
+    void paintEvent(QPaintEvent* /*event*/) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF bounds = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
+
+        if (isDown()) {
+            painter.setPen(QPen(QColor(255, 255, 255, 65), 1.0));
+            painter.setBrush(QColor(0, 0, 0, 95));
+            painter.drawEllipse(bounds);
+        } else if (m_hovered) {
+            painter.setPen(QPen(QColor(255, 255, 255, 55), 1.0));
+            painter.setBrush(QColor(0, 0, 0, 52));
+            painter.drawEllipse(bounds);
+        } else {
+            painter.setPen(QPen(QColor(255, 255, 255, 28), 1.0));
+            painter.setBrush(QColor(0, 0, 0, 26));
+            painter.drawEllipse(bounds);
+        }
+
+        const QPointF c = bounds.center();
+        const qreal dx = 3.2;
+        const qreal dy = 5.0;
+        const qreal yShift = isDown() ? 0.5 : 0.0;
+
+        QColor stroke = isDown()
+            ? QColor(255, 255, 255, 255)
+            : (m_hovered ? QColor(255, 255, 255, 245) : QColor(255, 255, 255, 210));
+        painter.setPen(QPen(stroke, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+
+        QPainterPath chevron;
+        if (m_direction == Direction::Previous) {
+            chevron.moveTo(c.x() + dx * 0.65, c.y() - dy + yShift);
+            chevron.lineTo(c.x() - dx * 0.85, c.y() + yShift);
+            chevron.lineTo(c.x() + dx * 0.65, c.y() + dy + yShift);
+        } else {
+            chevron.moveTo(c.x() - dx * 0.65, c.y() - dy + yShift);
+            chevron.lineTo(c.x() + dx * 0.85, c.y() + yShift);
+            chevron.lineTo(c.x() - dx * 0.65, c.y() + dy + yShift);
+        }
+        painter.drawPath(chevron);
+    }
+
+private:
+    Direction m_direction;
+    bool m_hovered = false;
+};
+
+QString uppercaseMonthName(int month) {
+    static constexpr const char* kMonths[12] = {
+        "JANUARY", "FEBRUARY", "MARCH", "APRIL",
+        "MAY", "JUNE", "JULY", "AUGUST",
+        "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"
+    };
+    if (month < 1 || month > 12) {
+        return QString();
+    }
+    return QString::fromLatin1(kMonths[month - 1]);
+}
+
+} // namespace
+
 CalendarHeader::CalendarHeader(QWidget* parent)
     : QWidget(parent)
-    , m_closeButton(new CloseButton(this)) {
+    , m_closeButton(new CloseButton(this))
+    , m_prevButton(new NavArrowButton(NavArrowButton::Direction::Previous, this))
+    , m_nextButton(new NavArrowButton(NavArrowButton::Direction::Next, this)) {
     setAttribute(Qt::WA_TranslucentBackground);
     setMouseTracking(true);
 
+    const QDate today = QDate::currentDate();
+    m_year = today.year();
+    m_month = today.month();
+
     connect(m_closeButton, &QAbstractButton::clicked, this, &CalendarHeader::closeRequested);
+    connect(m_prevButton, &QAbstractButton::clicked, this, &CalendarHeader::previousMonthRequested);
+    connect(m_nextButton, &QAbstractButton::clicked, this, &CalendarHeader::nextMonthRequested);
     layoutControls();
 }
 
@@ -27,11 +130,75 @@ QRectF CalendarHeader::headerBandRect() const {
     );
 }
 
+void CalendarHeader::setMonthYear(int year, int month) {
+    if (m_year == year && m_month == month) {
+        return;
+    }
+    m_year = year;
+    m_month = month;
+    update();
+}
+
+QFont CalendarHeader::monthFont() const {
+    QFont f = font();
+    f.setPixelSize(16);
+    f.setWeight(QFont::Bold);
+    f.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
+    return f;
+}
+
+QFont CalendarHeader::yearFont() const {
+    QFont f = font();
+    f.setPixelSize(20);
+    f.setWeight(QFont::Bold);
+    f.setLetterSpacing(QFont::AbsoluteSpacing, 0.6);
+    return f;
+}
+
+int CalendarHeader::monthLabelWidth() const {
+    const QFontMetrics fm(monthFont());
+    return qMax(118, fm.horizontalAdvance(QStringLiteral("SEPTEMBER")) + 12);
+}
+
+QRectF CalendarHeader::monthLabelRect() const {
+    const QRectF band = headerBandRect();
+    const qreal navY = band.top() + CalendarShellTheme::HeaderNavTopOffset;
+    const qreal left = CalendarShellTheme::HeaderNavLeftMargin
+                     + CalendarShellTheme::HeaderNavButtonSize
+                     + CalendarShellTheme::HeaderNavGap;
+    return QRectF(left, navY, static_cast<qreal>(monthLabelWidth()),
+                  static_cast<qreal>(CalendarShellTheme::HeaderNavHeight));
+}
+
+QRectF CalendarHeader::yearLabelRect() const {
+    const QRectF band = headerBandRect();
+    const qreal navY = band.top() + CalendarShellTheme::HeaderNavTopOffset;
+    const qreal rightEdge = qMin(band.right() - 14.0,
+                                 static_cast<qreal>(CalendarShellTheme::HeaderYearRightEdgeInCard));
+    const qreal leftEdge = monthLabelRect().right()
+                         + CalendarShellTheme::HeaderNavGap
+                         + CalendarShellTheme::HeaderNavButtonSize
+                         + 8.0;
+    return QRectF(leftEdge, navY, qMax(48.0, rightEdge - leftEdge),
+                  static_cast<qreal>(CalendarShellTheme::HeaderNavHeight));
+}
+
 void CalendarHeader::layoutControls() {
     const QRectF band = headerBandRect();
-    const int x = qRound(band.right()) - CalendarShellTheme::CloseButtonMargin - m_closeButton->width();
-    const int y = qRound(band.top()) + CalendarShellTheme::CloseButtonMargin;
-    m_closeButton->move(x, y);
+    const int closeX = qRound(band.right()) - CalendarShellTheme::CloseButtonMargin - m_closeButton->width();
+    const int closeY = qRound(band.top()) + CalendarShellTheme::CloseButtonMargin;
+    m_closeButton->move(closeX, closeY);
+
+    const int navCenterY = qRound(band.top())
+                         + CalendarShellTheme::HeaderNavTopOffset
+                         + (CalendarShellTheme::HeaderNavHeight / 2);
+    const int btnY = navCenterY - (CalendarShellTheme::HeaderNavButtonSize / 2);
+
+    const int prevX = CalendarShellTheme::HeaderNavLeftMargin;
+    m_prevButton->move(prevX, btnY);
+
+    const int nextX = qRound(monthLabelRect().right()) + CalendarShellTheme::HeaderNavGap;
+    m_nextButton->move(nextX, btnY);
 }
 
 void CalendarHeader::resizeEvent(QResizeEvent* event) {
@@ -41,8 +208,11 @@ void CalendarHeader::resizeEvent(QResizeEvent* event) {
 
 void CalendarHeader::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton && headerBandRect().contains(event->position())) {
-        // Only start drag if not clicking the close button
-        if (!m_closeButton->geometry().contains(event->pos())) {
+        const QPoint p = event->pos();
+        const bool onControl = m_closeButton->geometry().contains(p)
+                            || m_prevButton->geometry().contains(p)
+                            || m_nextButton->geometry().contains(p);
+        if (!onControl) {
             if (QWidget* topWin = window()) {
                 m_dragging = true;
                 m_dragOffset = event->globalPosition().toPoint() - topWin->frameGeometry().topLeft();
@@ -213,6 +383,35 @@ void CalendarHeader::paintBindingRingAssembly(QPainter& painter, qreal centerX, 
     painter.strokePath(ringPath, QPen(CalendarShellTheme::RingOutline, 0.9));
 }
 
+void CalendarHeader::paintMonthYearLabels(QPainter& painter) const {
+    const QString monthText = uppercaseMonthName(m_month);
+    const QString yearText = QString::number(m_year);
+
+    const QRectF mRect = monthLabelRect();
+    const QRectF yRect = yearLabelRect();
+
+    painter.save();
+    painter.setRenderHint(QPainter::TextAntialiasing, true);
+
+    // Month label (bold uppercase, centered between '<' and '>')
+    const QFont mFont = monthFont();
+    painter.setFont(mFont);
+    painter.setPen(QColor(0, 0, 0, 80));
+    painter.drawText(mRect.translated(0.0, 1.0), Qt::AlignCenter, monthText);
+    painter.setPen(CalendarShellTheme::HeaderTextColor);
+    painter.drawText(mRect, Qt::AlignCenter, monthText);
+
+    // Year label (large bold 4-digit year, right-aligned left of CloseButton)
+    const QFont yFont = yearFont();
+    painter.setFont(yFont);
+    painter.setPen(QColor(0, 0, 0, 80));
+    painter.drawText(yRect.translated(0.0, 1.0), Qt::AlignRight | Qt::AlignVCenter, yearText);
+    painter.setPen(CalendarShellTheme::HeaderYearColor);
+    painter.drawText(yRect, Qt::AlignRight | Qt::AlignVCenter, yearText);
+
+    painter.restore();
+}
+
 void CalendarHeader::paintEvent(QPaintEvent* /*event*/) {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
@@ -232,4 +431,7 @@ void CalendarHeader::paintEvent(QPaintEvent* /*event*/) {
         const qreal cx = (count > 1) ? (leftX + i * step) : band.center().x();
         paintBindingRingAssembly(painter, cx, band.top());
     }
+
+    // Paint month and year labels in the clear lower band
+    paintMonthYearLabels(painter);
 }

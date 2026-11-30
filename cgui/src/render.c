@@ -1,7 +1,11 @@
 #include "render.h"
+#include "calendar.h"
+#include "resource.h"
 
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
+#include <wchar.h>
 
 static REAL clampf(REAL v, REAL lo, REAL hi) {
     if (v < lo) return lo;
@@ -181,6 +185,471 @@ static void drawMultiLayerShadow(
     }
 }
 
+static ARGB withAlpha(ARGB color, BYTE alpha) {
+    return ((ARGB)alpha << 24) | (color & 0x00FFFFFFu);
+}
+
+static void createFontAndFormat(
+    const WCHAR *primaryFamily,
+    const WCHAR *fallbackFamily,
+    REAL emSize,
+    INT style,
+    GpStringAlignment hAlign,
+    GpStringAlignment vAlign,
+    GpFontFamily **outFamily,
+    GpFont **outFont,
+    GpStringFormat **outFmt)
+{
+    *outFamily = NULL;
+    *outFont = NULL;
+    *outFmt = NULL;
+
+    if (GdipCreateFontFamilyFromName(primaryFamily, NULL, outFamily) != GpOk || !*outFamily) {
+        if (fallbackFamily) {
+            GdipCreateFontFamilyFromName(fallbackFamily, NULL, outFamily);
+        }
+    }
+    if (*outFamily) {
+        GdipCreateFont(*outFamily, emSize, style, GpUnitPoint, outFont);
+    }
+    if (GdipCreateStringFormat(0, 0, outFmt) == GpOk && *outFmt) {
+        GdipSetStringFormatAlign(*outFmt, hAlign);
+        GdipSetStringFormatLineAlign(*outFmt, vAlign);
+        GdipSetStringFormatHotkeyPrefix(*outFmt, GpHotkeyPrefixNone);
+        GdipSetStringFormatFlags(*outFmt, GpStringFormatFlagsNoWrap);
+    }
+}
+
+static void drawWatermarkLogo(GpGraphics *g, GpBitmap *logo) {
+    if (!logo) return;
+
+    UINT imgW = 0;
+    UINT imgH = 0;
+    if (GdipGetImageWidth((GpImage *)logo, &imgW) != GpOk ||
+        GdipGetImageHeight((GpImage *)logo, &imgH) != GpOk ||
+        imgW == 0 || imgH == 0) {
+        return;
+    }
+
+    REAL scaleX = CGUI_LOGO_SIZE / (REAL)imgW;
+    REAL scaleY = CGUI_LOGO_SIZE / (REAL)imgH;
+    REAL scale = (scaleX < scaleY) ? scaleX : scaleY;
+    REAL dstW = (REAL)imgW * scale;
+    REAL dstH = (REAL)imgH * scale;
+    REAL dstX = CGUI_LOGO_CENTER_X - dstW * 0.5f;
+    REAL dstY = CGUI_LOGO_CENTER_Y - dstH * 0.5f;
+
+    GpImageAttributes *attrs = NULL;
+    if (GdipCreateImageAttributes(&attrs) == GpOk && attrs) {
+        GpColorMatrix cm = { {
+            { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+            { 0.0f, 1.0f, 0.0f, 0.0f, 0.0f },
+            { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f },
+            { 0.0f, 0.0f, 0.0f, CGUI_LOGO_ALPHA, 0.0f },
+            { 0.0f, 0.0f, 0.0f, 0.0f, 1.0f }
+        } };
+        GdipSetImageAttributesColorMatrix(
+            attrs, GpColorAdjustTypeBitmap, TRUE, &cm, NULL, GpColorMatrixFlagsDefault);
+        GdipSetInterpolationMode(g, GpInterpolationModeHighQualityBicubic);
+        GdipDrawImageRectRect(
+            g, (GpImage *)logo,
+            dstX, dstY, dstW, dstH,
+            0.0f, 0.0f, (REAL)imgW, (REAL)imgH,
+            GpUnitPixel, attrs, NULL, NULL);
+        GdipDisposeImageAttributes(attrs);
+    }
+}
+
+static unsigned int hashUint(unsigned int x) {
+    x ^= x >> 16;
+    x *= 0x7FEB352Du;
+    x ^= x >> 15;
+    x *= 0x846CA68Bu;
+    x ^= x >> 16;
+    return x;
+}
+
+static REAL hashFloat01(unsigned int seed, unsigned int idx, unsigned int salt) {
+    unsigned int h = hashUint(seed * 747796405u + idx * 2891336453u + salt * 1013904223u);
+    return (REAL)(h & 0x00FFFFFFu) / (REAL)0x01000000u;
+}
+
+static void drawFourPointStar(GpGraphics *g, REAL cx, REAL cy, REAL outerR, REAL rotRad, ARGB color) {
+    if (outerR <= 0.4f) return;
+    REAL innerR = outerR * 0.24f;
+    GpPath *starPath = NULL;
+    if (GdipCreatePath(GpFillModeAlternate, &starPath) != GpOk || !starPath) return;
+
+    REAL ptsX[8];
+    REAL ptsY[8];
+    const REAL piOver4 = 0.78539816339f;
+    for (int i = 0; i < 8; ++i) {
+        REAL a = rotRad + (REAL)i * piOver4;
+        REAL r = (i % 2 == 0) ? outerR : innerR;
+        ptsX[i] = cx + cosf(a) * r;
+        ptsY[i] = cy + sinf(a) * r;
+    }
+    for (int i = 0; i < 7; ++i) {
+        GdipAddPathLine(starPath, ptsX[i], ptsY[i], ptsX[i + 1], ptsY[i + 1]);
+    }
+    GdipClosePathFigure(starPath);
+
+    GpSolidFill *brush = NULL;
+    if (GdipCreateSolidFill(color, &brush) == GpOk && brush) {
+        GdipFillPath(g, (GpBrush *)brush, starPath);
+        GdipDeleteBrush((GpBrush *)brush);
+    }
+    GdipDeletePath(starPath);
+}
+
+static void drawGlitterGlow(GpGraphics *g, REAL cx, REAL cy, REAL t) {
+    REAL fade = powf(clampf(1.0f - t, 0.0f, 1.0f), 1.45f);
+    if (fade <= 0.01f) return;
+
+    REAL easeOut = 1.0f - powf(1.0f - t, 2.2f);
+    REAL pulse = 0.86f + 0.14f * sinf(t * 16.0f);
+    REAL radius = (34.0f + 22.0f * easeOut) * pulse;
+
+    GpPath *glowPath = NULL;
+    if (GdipCreatePath(GpFillModeAlternate, &glowPath) == GpOk && glowPath) {
+        GdipAddPathEllipse(glowPath, cx - radius, cy - radius, radius * 2.0f, radius * 2.0f);
+        GpPathGradient *glowBrush = NULL;
+        if (GdipCreatePathGradientFromPath(glowPath, &glowBrush) == GpOk && glowBrush) {
+            GpPointF centerPt = { cx, cy };
+            GdipSetPathGradientCenterPoint(glowBrush, &centerPt);
+
+            BYTE cAlpha = (BYTE)lroundf(120.0f * fade * pulse);
+            BYTE mAlpha = (BYTE)lroundf(64.0f * fade * pulse);
+            const ARGB colors[3] = {
+                GDIP_ARGB(0, 0xFF, 0xC1, 0x07),
+                GDIP_ARGB(mAlpha, 0xFF, 0xE2, 0x4D),
+                GDIP_ARGB(cAlpha, 0xFF, 0xF8, 0xDC)
+            };
+            const REAL pos[3] = { 0.0f, 0.48f, 1.0f };
+            GdipSetPathGradientPresetBlend(glowBrush, colors, pos, 3);
+            GdipFillEllipse(g, (GpBrush *)glowBrush, cx - radius, cy - radius, radius * 2.0f, radius * 2.0f);
+            GdipDeleteBrush((GpBrush *)glowBrush);
+        }
+        GdipDeletePath(glowPath);
+    }
+}
+
+static void drawGlitterShimmerSweep(GpGraphics *g, GpPath *pillPath, REAL px, REAL py, REAL pw, REAL ph, REAL t) {
+    if (!pillPath || t > 0.65f) return;
+    REAL u = clampf(t / 0.65f, 0.0f, 1.0f);
+    REAL fade = sinf(u * 3.14159265f);
+    BYTE peakAlpha = (BYTE)lroundf(135.0f * fade);
+    if (peakAlpha == 0) return;
+
+    REAL sweepX = px - 24.0f + (pw + 48.0f) * u;
+    GpPointF p1 = { sweepX - 18.0f, py };
+    GpPointF p2 = { sweepX + 18.0f, py + ph * 0.65f };
+    const ARGB colors[3] = {
+        GDIP_ARGB(0, 0xFF, 0xE2, 0x4D),
+        GDIP_ARGB(peakAlpha, 0xFF, 0xF8, 0xDC),
+        GDIP_ARGB(0, 0xFF, 0xC1, 0x07)
+    };
+    const REAL pos[3] = { 0.0f, 0.5f, 1.0f };
+    GpLineGradient *sweep = createGradientBrush(p1, p2, colors, pos, 3);
+    if (sweep) {
+        GdipSetClipPath(g, pillPath, GpCombineModeReplace);
+        GdipFillPath(g, (GpBrush *)sweep, pillPath);
+        GdipResetClip(g);
+        GdipDeleteBrush((GpBrush *)sweep);
+    }
+}
+
+static void drawGlitterSparkles(GpGraphics *g, REAL cx, REAL cy, REAL t, unsigned int seed) {
+    static const ARGB kPalette[3] = {
+        GDIP_ARGB(255, 0xFF, 0xF8, 0xDC), /* #FFF8DC */
+        GDIP_ARGB(255, 0xFF, 0xE2, 0x4D), /* #FFE24D */
+        GDIP_ARGB(255, 0xFF, 0xC1, 0x07)  /* #FFC107 */
+    };
+
+    const REAL twoPi = 6.283185307f;
+    const int starCount = 20;
+    const int dustCount = 14;
+    REAL globalFade = (t < 0.08f) ? (t / 0.08f) : powf(clampf(1.0f - (t - 0.08f) / 0.92f, 0.0f, 1.0f), 1.35f);
+    if (globalFade <= 0.01f) return;
+
+    REAL easeOut = 1.0f - powf(1.0f - t, 2.3f);
+
+    for (int i = 0; i < starCount; ++i) {
+        REAL r0 = hashFloat01(seed, (unsigned int)i, 1u);
+        REAL r1 = hashFloat01(seed, (unsigned int)i, 2u);
+        REAL r2 = hashFloat01(seed, (unsigned int)i, 3u);
+        REAL r3 = hashFloat01(seed, (unsigned int)i, 4u);
+        REAL r4 = hashFloat01(seed, (unsigned int)i, 5u);
+
+        REAL angle = ((REAL)i / (REAL)starCount) * twoPi + (r0 - 0.5f) * 0.45f;
+        REAL startR = 6.0f + r1 * 12.0f;
+        REAL endR = 24.0f + r2 * 30.0f;
+        REAL dist = startR + (endR - startR) * easeOut;
+
+        REAL sx = cx + cosf(angle) * dist;
+        REAL sy = cy + sinf(angle) * dist - 7.0f * t;
+
+        REAL twinkle = 0.35f + 0.65f * fabsf(sinf(t * (10.0f + r3 * 12.0f) + r4 * twoPi));
+        REAL starR = (3.4f + r2 * 5.6f) * (0.55f + 0.45f * twinkle) * (0.4f + 0.6f * globalFade);
+        BYTE alpha = (BYTE)lroundf(245.0f * globalFade * twinkle);
+        if (alpha < 4) continue;
+
+        ARGB baseColor = kPalette[(i + (int)(r0 * 3.0f)) % 3];
+        REAL rot = r4 * 1.57f + (r1 - 0.5f) * 1.8f * t;
+        drawFourPointStar(g, sx, sy, starR, rot, withAlpha(baseColor, alpha));
+
+        if (starR > 5.0f) {
+            BYTE coreA = (BYTE)lroundf((REAL)alpha * 0.85f);
+            GpSolidFill *core = NULL;
+            if (GdipCreateSolidFill(GDIP_ARGB(coreA, 0xFF, 0xF8, 0xDC), &core) == GpOk && core) {
+                REAL cr = starR * 0.22f;
+                GdipFillEllipse(g, (GpBrush *)core, sx - cr, sy - cr, cr * 2.0f, cr * 2.0f);
+                GdipDeleteBrush((GpBrush *)core);
+            }
+        }
+    }
+
+    for (int i = 0; i < dustCount; ++i) {
+        REAL r0 = hashFloat01(seed, (unsigned int)(i + 100), 1u);
+        REAL r1 = hashFloat01(seed, (unsigned int)(i + 100), 2u);
+        REAL r2 = hashFloat01(seed, (unsigned int)(i + 100), 3u);
+        REAL r3 = hashFloat01(seed, (unsigned int)(i + 100), 4u);
+
+        REAL angle = r0 * twoPi;
+        REAL dist = (8.0f + r1 * 10.0f) + (18.0f + r2 * 28.0f) * easeOut;
+        REAL dx = cx + cosf(angle) * dist;
+        REAL dy = cy + sinf(angle) * dist - 9.0f * t;
+
+        REAL twinkle = 0.25f + 0.75f * fabsf(sinf(t * (14.0f + r3 * 14.0f) + r0 * twoPi));
+        BYTE alpha = (BYTE)lroundf(210.0f * globalFade * twinkle);
+        if (alpha < 4) continue;
+
+        REAL dotR = 1.1f + r2 * 1.4f;
+        GpSolidFill *dot = NULL;
+        ARGB col = withAlpha(kPalette[i % 3], alpha);
+        if (GdipCreateSolidFill(col, &dot) == GpOk && dot) {
+            GdipFillEllipse(g, (GpBrush *)dot, dx - dotR, dy - dotR, dotR * 2.0f, dotR * 2.0f);
+            GdipDeleteBrush((GpBrush *)dot);
+        }
+    }
+}
+
+static void drawCalendarBody(GpGraphics *g, const CguiState *state, GpPath *bodyClipPath) {
+    if (!state || state->viewYear <= 0) return;
+
+    if (bodyClipPath) {
+        GdipSetClipPath(g, bodyClipPath, GpCombineModeReplace);
+    }
+
+    /* 1. Faded project logo watermark centered at (246, 335), behind calendar text */
+    drawWatermarkLogo(g, state->logoBitmap);
+
+    /* 2. Weekday header row (SUN .. SAT) */
+    {
+        GpFontFamily *wFam = NULL;
+        GpFont *wFont = NULL;
+        GpStringFormat *wFmt = NULL;
+        GpSolidFill *sunBrush = NULL;
+        GpSolidFill *dayBrush = NULL;
+
+        createFontAndFormat(
+            L"Segoe UI Semibold", L"Segoe UI", 9.0f, GpFontStyleBold,
+            GpStringAlignmentCenter, GpStringAlignmentCenter,
+            &wFam, &wFont, &wFmt);
+        GdipCreateSolidFill(GDIP_ARGB(255, 0xF8, 0x71, 0x71), &sunBrush);
+        GdipCreateSolidFill(GDIP_ARGB(255, 0x98, 0xA0, 0xB3), &dayBrush);
+
+        if (wFont && wFmt && sunBrush && dayBrush) {
+            for (int col = 0; col < CGUI_CAL_COLS; ++col) {
+                GpRectF rect = {
+                    CGUI_CAL_X + (REAL)col * CGUI_CAL_COL_W,
+                    CGUI_WEEKDAY_Y,
+                    CGUI_CAL_COL_W,
+                    CGUI_WEEKDAY_H
+                };
+                GpBrush *brush = (col == 0) ? (GpBrush *)sunBrush : (GpBrush *)dayBrush;
+                GdipDrawString(g, CguiCalendar_WeekdayNameUpper(col), -1, wFont, &rect, wFmt, brush);
+            }
+        }
+
+        if (dayBrush) GdipDeleteBrush((GpBrush *)dayBrush);
+        if (sunBrush) GdipDeleteBrush((GpBrush *)sunBrush);
+        if (wFmt) GdipDeleteStringFormat(wFmt);
+        if (wFont) GdipDeleteFont(wFont);
+        if (wFam) GdipDeleteFontFamily(wFam);
+    }
+
+    /* Subtle divider below weekday header */
+    {
+        GpPen *divPen = NULL;
+        if (GdipCreatePen1(GDIP_ARGB(18, 255, 255, 255), 1.0f, GpUnitPixel, &divPen) == GpOk && divPen) {
+            GdipDrawLine(g, divPen, CGUI_CAL_X + 8.0f, CGUI_GRID_DIVIDER_Y, CGUI_CAL_X + CGUI_CAL_W - 8.0f, CGUI_GRID_DIVIDER_Y);
+            GdipDeletePen(divPen);
+        }
+    }
+
+    /* Glitter progress [0..1] if active and viewing today's month */
+    bool showGlitter = state->glitterActive &&
+        state->viewYear == state->todayYear &&
+        state->viewMonth == state->todayMonth;
+    REAL glitterT = showGlitter
+        ? clampf(state->glitterElapsedMs / CGUI_GLITTER_DURATION_MS, 0.0f, 1.0f)
+        : 0.0f;
+    REAL todayCx = 0.0f;
+    REAL todayCy = 0.0f;
+    bool hasTodayCenter = CguiCalendar_GetDayCenter(
+        state->todayYear, state->todayMonth, state->todayDay, &todayCx, &todayCy);
+
+    if (showGlitter && hasTodayCenter) {
+        drawGlitterGlow(g, todayCx, todayCy, glitterT);
+    }
+
+    /* 3. Monthly Day Grid (6 rows x 7 columns) */
+    {
+        int firstWday = CguiCalendar_FirstWeekday(state->viewYear, state->viewMonth);
+        int days = CguiCalendar_DaysInMonth(state->viewYear, state->viewMonth);
+
+        GpFontFamily *dFam = NULL;
+        GpFont *regFont = NULL;
+        GpFont *boldFont = NULL;
+        GpStringFormat *dFmt = NULL;
+
+        createFontAndFormat(
+            L"Segoe UI Semibold", L"Segoe UI", 11.0f, GpFontStyleRegular,
+            GpStringAlignmentCenter, GpStringAlignmentCenter,
+            &dFam, &regFont, &dFmt);
+        if (dFam) {
+            GdipCreateFont(dFam, 11.5f, GpFontStyleBold, GpUnitPoint, &boldFont);
+        }
+
+        GpSolidFill *regBrush = NULL;
+        GpSolidFill *sunBrush = NULL;
+        GdipCreateSolidFill(GDIP_ARGB(255, 0xF1, 0xF4, 0xF9), &regBrush);
+        GdipCreateSolidFill(GDIP_ARGB(255, 0xF8, 0x71, 0x71), &sunBrush);
+
+        for (int row = 0; row < CGUI_CAL_ROWS; ++row) {
+            for (int col = 0; col < CGUI_CAL_COLS; ++col) {
+                int dayNum = row * CGUI_CAL_COLS + col - firstWday + 1;
+                if (dayNum < 1 || dayNum > days) continue;
+
+                GpRectF cell;
+                CguiCalendar_GetCellRect(row, col, &cell);
+                REAL px = cell.X + (cell.Width - CGUI_CELL_PILL_W) * 0.5f;
+                REAL py = cell.Y + (cell.Height - CGUI_CELL_PILL_H) * 0.5f;
+
+                bool isToday = (state->viewYear == state->todayYear &&
+                                state->viewMonth == state->todayMonth &&
+                                dayNum == state->todayDay);
+                bool isSelected = (state->viewYear == state->selectedYear &&
+                                   state->viewMonth == state->selectedMonth &&
+                                   dayNum == state->selectedDay);
+                bool isHovered = (state->hoveredDay == dayNum);
+                bool isPressed = (state->pressedDay == dayNum);
+
+                if (isPressed) {
+                    py += 0.8f;
+                }
+
+                GpPath *pillPath = createRoundRectPath(px, py, CGUI_CELL_PILL_W, CGUI_CELL_PILL_H, CGUI_CELL_PILL_R);
+
+                if (isToday && pillPath) {
+                    REAL boost = showGlitter ? powf(1.0f - glitterT, 1.3f) : 0.0f;
+                    BYTE fillAlpha = (BYTE)lroundf(
+                        (state->todayFocused ? 54.0f : (isHovered ? 48.0f : 34.0f)) + 52.0f * boost);
+                    GpSolidFill *todayFill = NULL;
+                    if (GdipCreateSolidFill(GDIP_ARGB(fillAlpha, 0xFF, 0xC1, 0x07), &todayFill) == GpOk && todayFill) {
+                        GdipFillPath(g, (GpBrush *)todayFill, pillPath);
+                        GdipDeleteBrush((GpBrush *)todayFill);
+                    }
+
+                    if (showGlitter) {
+                        drawGlitterShimmerSweep(g, pillPath, px, py, CGUI_CELL_PILL_W, CGUI_CELL_PILL_H, glitterT);
+                    }
+
+                    ARGB ringColor = lerpArgb(
+                        GDIP_ARGB(state->todayFocused ? 245 : 210, 0xFF, 0xC1, 0x07),
+                        GDIP_ARGB(255, 0xFF, 0xF8, 0xDC),
+                        boost * 0.65f);
+                    REAL ringWidth = state->todayFocused ? (1.85f + 0.55f * boost) : 1.55f;
+                    GpPen *ringPen = NULL;
+                    if (GdipCreatePen1(ringColor, ringWidth, GpUnitPixel, &ringPen) == GpOk && ringPen) {
+                        GdipDrawPath(g, ringPen, pillPath);
+                        GdipDeletePen(ringPen);
+                    }
+                } else if (isSelected && pillPath) {
+                    BYTE fillA = isHovered ? 38 : 28;
+                    GpSolidFill *selFill = NULL;
+                    GpPen *selPen = NULL;
+                    if (GdipCreateSolidFill(GDIP_ARGB(fillA, 255, 255, 255), &selFill) == GpOk && selFill) {
+                        GdipFillPath(g, (GpBrush *)selFill, pillPath);
+                        GdipDeleteBrush((GpBrush *)selFill);
+                    }
+                    if (GdipCreatePen1(GDIP_ARGB(110, 255, 255, 255), 1.25f, GpUnitPixel, &selPen) == GpOk && selPen) {
+                        GdipDrawPath(g, selPen, pillPath);
+                        GdipDeletePen(selPen);
+                    }
+                } else if ((isHovered || isPressed) && pillPath) {
+                    BYTE fillA = isPressed ? 34 : 20;
+                    BYTE borderA = isPressed ? 60 : 38;
+                    GpSolidFill *hovFill = NULL;
+                    GpPen *hovPen = NULL;
+                    if (GdipCreateSolidFill(GDIP_ARGB(fillA, 255, 255, 255), &hovFill) == GpOk && hovFill) {
+                        GdipFillPath(g, (GpBrush *)hovFill, pillPath);
+                        GdipDeleteBrush((GpBrush *)hovFill);
+                    }
+                    if (GdipCreatePen1(GDIP_ARGB(borderA, 255, 255, 255), 1.0f, GpUnitPixel, &hovPen) == GpOk && hovPen) {
+                        GdipDrawPath(g, hovPen, pillPath);
+                        GdipDeletePen(hovPen);
+                    }
+                }
+
+                if (pillPath) GdipDeletePath(pillPath);
+
+                WCHAR numBuf[8];
+                swprintf(numBuf, sizeof(numBuf) / sizeof(numBuf[0]), L"%d", dayNum);
+
+                GpRectF textRect = { cell.X, isPressed ? (cell.Y + 0.8f) : cell.Y, cell.Width, cell.Height };
+                GpFont *useFont = (isToday && boldFont) ? boldFont : regFont;
+                if (useFont && dFmt) {
+                    if (isToday) {
+                        REAL boost = showGlitter ? powf(1.0f - glitterT, 1.3f) : 0.0f;
+                        ARGB tCol = lerpArgb(
+                            GDIP_ARGB(255, 0xFF, 0xE2, 0x4D),
+                            GDIP_ARGB(255, 0xFF, 0xF8, 0xDC),
+                            boost * 0.75f);
+                        GpSolidFill *todayTxt = NULL;
+                        if (GdipCreateSolidFill(tCol, &todayTxt) == GpOk && todayTxt) {
+                            GdipDrawString(g, numBuf, -1, useFont, &textRect, dFmt, (GpBrush *)todayTxt);
+                            GdipDeleteBrush((GpBrush *)todayTxt);
+                        }
+                    } else {
+                        GpBrush *txtBrush = (col == 0) ? (GpBrush *)sunBrush : (GpBrush *)regBrush;
+                        if (txtBrush) {
+                            GdipDrawString(g, numBuf, -1, useFont, &textRect, dFmt, txtBrush);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (sunBrush) GdipDeleteBrush((GpBrush *)sunBrush);
+        if (regBrush) GdipDeleteBrush((GpBrush *)regBrush);
+        if (dFmt) GdipDeleteStringFormat(dFmt);
+        if (boldFont) GdipDeleteFont(boldFont);
+        if (regFont) GdipDeleteFont(regFont);
+        if (dFam) GdipDeleteFontFamily(dFam);
+    }
+
+    /* 4. Twinkling golden glitter sparkles & dust motes on top of day cells */
+    if (showGlitter && hasTodayCenter) {
+        drawGlitterSparkles(g, todayCx, todayCy, glitterT, state->glitterSeed);
+    }
+
+    if (bodyClipPath) {
+        GdipResetClip(g);
+    }
+}
+
 static void drawDarkBody(GpGraphics *g, const CguiState *state) {
     const REAL x = CGUI_CARD_X;
     const REAL y = CGUI_BODY_Y;
@@ -199,7 +668,6 @@ static void drawDarkBody(GpGraphics *g, const CguiState *state) {
             GdipFillPath(g, (GpBrush *)grad, bodyPath);
             GdipDeleteBrush((GpBrush *)grad);
         }
-        GdipDeletePath(bodyPath);
     }
 
     /* 1px subtle top seam highlight at y = 124.5 */
@@ -223,7 +691,14 @@ static void drawDarkBody(GpGraphics *g, const CguiState *state) {
         if (borderPath) GdipDeletePath(borderPath);
     }
 
-    /* Extensible middle content area (x=56, y=140, w=380, h=385), clean by default */
+    /* Calendar watermark, weekday header, day grid, and golden glitter */
+    drawCalendarBody(g, state, bodyPath);
+
+    if (bodyPath) {
+        GdipDeletePath(bodyPath);
+    }
+
+    /* Extensible middle content area (x=56, y=140, w=380, h=385) */
     if (state && state->paintContent) {
         GpRectF contentRect = {
             CGUI_CONTENT_X,
@@ -235,7 +710,67 @@ static void drawDarkBody(GpGraphics *g, const CguiState *state) {
     }
 }
 
-static void drawRedHeader(GpGraphics *g) {
+static void drawNavArrowButton(
+    GpGraphics *g,
+    REAL x,
+    REAL y,
+    REAL sz,
+    bool isNext,
+    bool hovered,
+    bool pressed)
+{
+    if (pressed) {
+        GpSolidFill *fill = NULL;
+        if (GdipCreateSolidFill(GDIP_ARGB(95, 0, 0, 0), &fill) == GpOk && fill) {
+            GdipFillEllipse(g, (GpBrush *)fill, x, y, sz, sz);
+            GdipDeleteBrush((GpBrush *)fill);
+        }
+    } else if (hovered) {
+        GpSolidFill *fill = NULL;
+        GpPen *border = NULL;
+        if (GdipCreateSolidFill(GDIP_ARGB(55, 0, 0, 0), &fill) == GpOk && fill) {
+            GdipFillEllipse(g, (GpBrush *)fill, x, y, sz, sz);
+            GdipDeleteBrush((GpBrush *)fill);
+        }
+        if (GdipCreatePen1(GDIP_ARGB(55, 255, 255, 255), 1.0f, GpUnitPixel, &border) == GpOk && border) {
+            GdipDrawEllipse(g, border, x + 0.5f, y + 0.5f, sz - 1.0f, sz - 1.0f);
+            GdipDeletePen(border);
+        }
+    } else {
+        GpSolidFill *fill = NULL;
+        GpPen *border = NULL;
+        if (GdipCreateSolidFill(GDIP_ARGB(24, 0, 0, 0), &fill) == GpOk && fill) {
+            GdipFillEllipse(g, (GpBrush *)fill, x, y, sz, sz);
+            GdipDeleteBrush((GpBrush *)fill);
+        }
+        if (GdipCreatePen1(GDIP_ARGB(22, 255, 255, 255), 1.0f, GpUnitPixel, &border) == GpOk && border) {
+            GdipDrawEllipse(g, border, x + 0.5f, y + 0.5f, sz - 1.0f, sz - 1.0f);
+            GdipDeletePen(border);
+        }
+    }
+
+    const REAL cx = x + sz * 0.5f;
+    const REAL cy = y + sz * 0.5f + (pressed ? 0.5f : 0.0f);
+    const REAL dir = isNext ? 1.0f : -1.0f;
+    const BYTE alpha = pressed ? 245 : (hovered ? 255 : 220);
+
+    GpPath *chev = NULL;
+    GpPen *pen = NULL;
+    if (GdipCreatePath(GpFillModeAlternate, &chev) == GpOk && chev) {
+        GdipAddPathLine(chev, cx - 2.2f * dir, cy - 4.8f, cx + 2.6f * dir, cy);
+        GdipAddPathLine(chev, cx + 2.6f * dir, cy, cx - 2.2f * dir, cy + 4.8f);
+        if (GdipCreatePen1(GDIP_ARGB(alpha, 255, 255, 255), 1.95f, GpUnitPixel, &pen) == GpOk && pen) {
+            GdipSetPenStartCap(pen, GpLineCapRound);
+            GdipSetPenEndCap(pen, GpLineCapRound);
+            GdipSetPenLineJoin(pen, GpLineJoinRound);
+            GdipDrawPath(g, pen, chev);
+            GdipDeletePen(pen);
+        }
+        GdipDeletePath(chev);
+    }
+}
+
+static void drawRedHeader(GpGraphics *g, const CguiState *state) {
     const REAL x = CGUI_CARD_X;
     const REAL y = CGUI_HEADER_Y;
     const REAL w = (REAL)CGUI_CARD_W;
@@ -278,6 +813,71 @@ static void drawRedHeader(GpGraphics *g) {
             GdipDrawLine(g, seamPen, x, 123.5f, x + w, 123.5f);
             GdipDeletePen(seamPen);
         }
+    }
+
+    /* Lower-band month navigation, uppercase month title, and right-aligned year */
+    if (state && state->viewYear > 0) {
+        drawNavArrowButton(
+            g, CGUI_PREV_BTN_X, CGUI_NAV_BTN_Y, CGUI_NAV_BTN_SIZE,
+            false, state->prevHovered, state->prevPressed);
+        drawNavArrowButton(
+            g, CGUI_NEXT_BTN_X, CGUI_NAV_BTN_Y, CGUI_NAV_BTN_SIZE,
+            true, state->nextHovered, state->nextPressed);
+
+        GpSolidFill *shadowBrush = NULL;
+        GpSolidFill *whiteBrush = NULL;
+        GdipCreateSolidFill(GDIP_ARGB(72, 0, 0, 0), &shadowBrush);
+        GdipCreateSolidFill(GDIP_ARGB(255, 255, 255, 255), &whiteBrush);
+
+        /* Month label */
+        {
+            GpFontFamily *mFam = NULL;
+            GpFont *mFont = NULL;
+            GpStringFormat *mFmt = NULL;
+            createFontAndFormat(
+                L"Segoe UI", L"Arial", 13.0f, GpFontStyleBold,
+                GpStringAlignmentCenter, GpStringAlignmentCenter,
+                &mFam, &mFont, &mFmt);
+            if (mFont && mFmt && whiteBrush) {
+                const WCHAR *mName = CguiCalendar_MonthNameUpper(state->viewMonth);
+                if (shadowBrush) {
+                    GpRectF sRect = { CGUI_MONTH_X, CGUI_MONTH_Y + 1.0f, CGUI_MONTH_W, CGUI_MONTH_H };
+                    GdipDrawString(g, mName, -1, mFont, &sRect, mFmt, (GpBrush *)shadowBrush);
+                }
+                GpRectF mRect = { CGUI_MONTH_X, CGUI_MONTH_Y, CGUI_MONTH_W, CGUI_MONTH_H };
+                GdipDrawString(g, mName, -1, mFont, &mRect, mFmt, (GpBrush *)whiteBrush);
+            }
+            if (mFmt) GdipDeleteStringFormat(mFmt);
+            if (mFont) GdipDeleteFont(mFont);
+            if (mFam) GdipDeleteFontFamily(mFam);
+        }
+
+        /* Year label (right-aligned <= x=404, left of close button) */
+        {
+            GpFontFamily *yFam = NULL;
+            GpFont *yFont = NULL;
+            GpStringFormat *yFmt = NULL;
+            createFontAndFormat(
+                L"Segoe UI", L"Arial", 18.5f, GpFontStyleBold,
+                GpStringAlignmentFar, GpStringAlignmentCenter,
+                &yFam, &yFont, &yFmt);
+            if (yFont && yFmt && whiteBrush) {
+                WCHAR yearBuf[16];
+                swprintf(yearBuf, sizeof(yearBuf) / sizeof(yearBuf[0]), L"%04d", state->viewYear);
+                if (shadowBrush) {
+                    GpRectF sRect = { CGUI_YEAR_X, CGUI_YEAR_Y + 1.0f, CGUI_YEAR_W, CGUI_YEAR_H };
+                    GdipDrawString(g, yearBuf, -1, yFont, &sRect, yFmt, (GpBrush *)shadowBrush);
+                }
+                GpRectF yRect = { CGUI_YEAR_X, CGUI_YEAR_Y, CGUI_YEAR_W, CGUI_YEAR_H };
+                GdipDrawString(g, yearBuf, -1, yFont, &yRect, yFmt, (GpBrush *)whiteBrush);
+            }
+            if (yFmt) GdipDeleteStringFormat(yFmt);
+            if (yFont) GdipDeleteFont(yFont);
+            if (yFam) GdipDeleteFontFamily(yFam);
+        }
+
+        if (whiteBrush) GdipDeleteBrush((GpBrush *)whiteBrush);
+        if (shadowBrush) GdipDeleteBrush((GpBrush *)shadowBrush);
     }
 }
 
@@ -710,7 +1310,7 @@ void RenderPopupToSurface(RenderSurface *surface, const CguiState *state) {
     drawDarkBody(g, state);
 
     /* 3. Top Red Gradient Header */
-    drawRedHeader(g);
+    drawRedHeader(g, state);
 
     /* 4. Four Metallic Binding Rings & Grommets */
     drawBindingRings(g);
@@ -769,13 +1369,63 @@ static bool pointInRoundedRect(REAL px, REAL py, REAL x, REAL y, REAL w, REAL h,
     return (dx * dx + dy * dy) <= (r * r);
 }
 
-bool Cgui_HitTestCloseButton(REAL x, REAL y) {
-    const REAL r = CGUI_CLOSE_SIZE * 0.5f;
-    const REAL cx = CGUI_CLOSE_X + r;
-    const REAL cy = CGUI_CLOSE_Y + r;
+GpBitmap *Cgui_LoadPngResourceBitmap(HINSTANCE hInstance, UINT resourceId) {
+    HRSRC hRes = FindResourceW(hInstance, MAKEINTRESOURCEW(resourceId), RT_RCDATA);
+    if (!hRes) return NULL;
+
+    DWORD resSize = SizeofResource(hInstance, hRes);
+    if (resSize == 0) return NULL;
+
+    HGLOBAL hMem = LoadResource(hInstance, hRes);
+    if (!hMem) return NULL;
+
+    const void *resData = LockResource(hMem);
+    if (!resData) return NULL;
+
+    HGLOBAL hBuf = GlobalAlloc(GMEM_MOVEABLE, resSize);
+    if (!hBuf) return NULL;
+
+    void *bufPtr = GlobalLock(hBuf);
+    if (!bufPtr) {
+        GlobalFree(hBuf);
+        return NULL;
+    }
+    memcpy(bufPtr, resData, resSize);
+    GlobalUnlock(hBuf);
+
+    IStream *stream = NULL;
+    if (FAILED(CreateStreamOnHGlobal(hBuf, TRUE, &stream)) || !stream) {
+        GlobalFree(hBuf);
+        return NULL;
+    }
+
+    GpBitmap *bitmap = NULL;
+    if (GdipCreateBitmapFromStream(stream, &bitmap) != GpOk) {
+        bitmap = NULL;
+    }
+    stream->lpVtbl->Release(stream);
+    return bitmap;
+}
+
+static bool pointInCircle(REAL x, REAL y, REAL left, REAL top, REAL size) {
+    const REAL r = size * 0.5f;
+    const REAL cx = left + r;
+    const REAL cy = top + r;
     const REAL dx = x - cx;
     const REAL dy = y - cy;
     return (dx * dx + dy * dy) <= (r * r);
+}
+
+bool Cgui_HitTestCloseButton(REAL x, REAL y) {
+    return pointInCircle(x, y, CGUI_CLOSE_X, CGUI_CLOSE_Y, CGUI_CLOSE_SIZE);
+}
+
+bool Cgui_HitTestPrevButton(REAL x, REAL y) {
+    return pointInCircle(x, y, CGUI_PREV_BTN_X, CGUI_NAV_BTN_Y, CGUI_NAV_BTN_SIZE);
+}
+
+bool Cgui_HitTestNextButton(REAL x, REAL y) {
+    return pointInCircle(x, y, CGUI_NEXT_BTN_X, CGUI_NAV_BTN_Y, CGUI_NAV_BTN_SIZE);
 }
 
 bool Cgui_HitTestPillButton(REAL x, REAL y, bool pressed) {
@@ -804,11 +1454,24 @@ CguiHitZone Cgui_HitTest(const CguiState *state, REAL x, REAL y, int *outContent
     if (Cgui_HitTestCloseButton(x, y)) {
         return CGUI_HIT_CLOSE;
     }
+    if (Cgui_HitTestPrevButton(x, y)) {
+        return CGUI_HIT_PREV_MONTH;
+    }
+    if (Cgui_HitTestNextButton(x, y)) {
+        return CGUI_HIT_NEXT_MONTH;
+    }
     if (Cgui_HitTestPillButton(x, y, state ? state->pillPressed : false)) {
         return CGUI_HIT_PILL;
     }
     if (Cgui_HitTestHeaderBand(x, y)) {
         return CGUI_HIT_HEADER;
+    }
+    if (state && state->viewYear > 0) {
+        int day = CguiCalendar_HitTestDay(state, x, y);
+        if (day > 0) {
+            if (outContentId) *outContentId = day;
+            return CGUI_HIT_DAY_CELL;
+        }
     }
     if (state && state->hitTestContent) {
         GpRectF contentRect = {

@@ -52,18 +52,52 @@ inline constexpr int ContentPaddingTop    = 16;
 inline constexpr int ContentPaddingRight  = 20;
 inline constexpr int ContentPaddingBottom = 18;
 
+// Header month/year navigation bar (lower band of crimson header, clear of rings & close button)
+inline constexpr int HeaderNavTopOffset       = 35; // Below grommets (~y=31 in card coords)
+inline constexpr int HeaderNavHeight          = 36;
+inline constexpr int HeaderNavLeftMargin      = 14;
+inline constexpr int HeaderNavButtonSize      = 26;
+inline constexpr int HeaderNavGap             = 6;
+inline constexpr int HeaderYearRightEdgeInCard = 368; // 36 + 368 = 404 in window coords (left of CloseButton)
+
+// Faded project logo watermark inside dark card body
+inline constexpr QSize WatermarkSize(180, 180);
+inline constexpr qreal WatermarkCenterYInCard = 289.0; // 46 + 289 = 335 in window coords
+inline constexpr qreal WatermarkOpacity       = 0.12;
+
+// Calendar grid & glitter timing
+inline constexpr int WeekdayHeaderHeight      = 32;
+inline constexpr int GridTopGap               = 6;
+inline constexpr int GlitterDurationMs        = 1800;
+inline constexpr int GlitterTimerIntervalMs   = 16;
+
 // Colors: Red Header
 inline const QColor HeaderTopColor("#E53935");
 inline const QColor HeaderMidColor("#C92320");
 inline const QColor HeaderBottomColor("#9B1513");
 inline const QColor HeaderTopHighlight(255, 255, 255, 62);
 inline const QColor HeaderBottomSeam(0, 0, 0, 165);
+inline const QColor HeaderTextColor("#FFFFFF");
+inline const QColor HeaderYearColor(255, 255, 255, 242);
 
 // Colors: Dark Card Body
 inline const QColor BodyTopColor("#131418");
 inline const QColor BodyBottomColor("#0B0C0F");
 inline const QColor BodyInnerStroke(255, 255, 255, 20);
 inline const QColor BodyTopSeamHighlight(255, 255, 255, 14);
+
+// Colors: Calendar Grid & Glitter
+inline const QColor CalendarSundayColor("#F87171");
+inline const QColor CalendarWeekdayColor("#98A0B3");
+inline const QColor CalendarDayTextColor("#F1F4F9");
+inline const QColor CalendarTodayAccent("#FFC107");
+inline const QColor CalendarGlitterCore("#FFF8DC");
+inline const QColor CalendarGlitterGold("#FFE24D");
+inline const QColor CalendarGlitterAmber("#FFC107");
+inline const QColor CalendarDayHoverFill(255, 255, 255, 18);
+inline const QColor CalendarDayHoverBorder(255, 255, 255, 36);
+inline const QColor CalendarDaySelectedFill(255, 255, 255, 28);
+inline const QColor CalendarDaySelectedBorder(255, 255, 255, 72);
 
 // Colors: Metallic Binding Rings & Grommets
 inline const QColor RingMetalDark("#3B4048");

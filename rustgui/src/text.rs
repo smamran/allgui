@@ -11,19 +11,60 @@ use crate::geometry::Rect;
 /// 11pt at 96 DPI (`11.0 * 96.0 / 72.0 = 14.6667 px`).
 pub const PILL_FONT_SIZE_PX: f32 = 14.67;
 
-/// Loads a SemiBold UI font from the host OS font directories.
+/// Font weight selection for UI text rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FontWeight {
+    SemiBold,
+    Bold,
+}
+
+/// Horizontal alignment within the target rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextAlign {
+    Center,
+    Right,
+}
+
+/// Loads SemiBold and Bold UI fonts from the host OS font directories.
 pub struct TextRenderer {
-    font: Option<Font>,
+    semibold: Option<Font>,
+    bold: Option<Font>,
 }
 
 impl TextRenderer {
-    /// Attempts to load a SemiBold sans-serif system font (Segoe UI Semibold on Windows).
+    /// Attempts to load SemiBold and Bold sans-serif system fonts (Segoe UI on Windows).
     pub fn new() -> Self {
-        let font = load_system_semibold_font();
-        Self { font }
+        let semibold = load_first_font(&[
+            r"C:\Windows\Fonts\seguisb.ttf",
+            r"C:\Windows\Fonts\segoeuib.ttf",
+            r"C:\Windows\Fonts\arialbd.ttf",
+            r"C:\Windows\Fonts\segoeui.ttf",
+            "/System/Library/Fonts/SFNS.ttf",
+            "/System/Library/Fonts/HelveticaNeue.ttc",
+            "/usr/share/fonts/truetype/noto/NotoSans-SemiBold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ]);
+        let bold = load_first_font(&[
+            r"C:\Windows\Fonts\segoeuib.ttf",
+            r"C:\Windows\Fonts\arialbd.ttf",
+            r"C:\Windows\Fonts\seguisb.ttf",
+            "/System/Library/Fonts/SFNS.ttf",
+            "/System/Library/Fonts/HelveticaNeue.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ]);
+        Self { semibold, bold }
     }
 
-    /// Draws `text` centered inside `rect` (in logical coordinates, scaled by `scale_factor`).
+    fn font_for(&self, weight: FontWeight) -> Option<&Font> {
+        match weight {
+            FontWeight::SemiBold => self.semibold.as_ref().or(self.bold.as_ref()),
+            FontWeight::Bold => self.bold.as_ref().or(self.semibold.as_ref()),
+        }
+    }
+
+    /// Draws `text` centered inside `rect` using the SemiBold UI font.
     pub fn draw_centered_text(
         &self,
         pixmap: &mut Pixmap,
@@ -33,7 +74,32 @@ impl TextRenderer {
         color: Color,
         scale_factor: f32,
     ) {
-        let Some(font) = &self.font else {
+        self.draw_text(
+            pixmap,
+            rect,
+            text,
+            font_size_logical,
+            FontWeight::SemiBold,
+            TextAlign::Center,
+            color,
+            scale_factor,
+        );
+    }
+
+    /// Draws `text` inside `rect` with explicit `FontWeight` and `TextAlign`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_text(
+        &self,
+        pixmap: &mut Pixmap,
+        rect: Rect,
+        text: &str,
+        font_size_logical: f32,
+        weight: FontWeight,
+        align: TextAlign,
+        color: Color,
+        scale_factor: f32,
+    ) {
+        let Some(font) = self.font_for(weight) else {
             return;
         };
         if text.is_empty() {
@@ -69,7 +135,7 @@ impl TextRenderer {
             return;
         }
 
-        // Optically center vertically using cap height (measured from 'H' or 'T')
+        // Optically center vertically using cap height (measured from 'T')
         // so letters with descenders like 'y' in "Today" don't push the label upward.
         let line_metrics = font.horizontal_line_metrics(px_size);
         let cap_metrics = font.metrics('T', px_size);
@@ -80,11 +146,11 @@ impl TextRenderer {
             px_size * 0.7
         };
 
-        // In fontdue PositiveYDown layout starting at y=0, baseline sits at `ascent`.
-        let rect_cx = rect.center_x() * scale_factor;
-        let rect_cy = rect.center_y() * scale_factor;
-        let offset_x = rect_cx - (min_x + max_x) * 0.5;
-        let target_baseline_y = rect_cy + cap_h * 0.5;
+        let offset_x = match align {
+            TextAlign::Center => rect.center_x() * scale_factor - (min_x + max_x) * 0.5,
+            TextAlign::Right => rect.right() * scale_factor - max_x,
+        };
+        let target_baseline_y = rect.center_y() * scale_factor + cap_h * 0.5;
         let offset_y = target_baseline_y - ascent;
 
         let tr = color.red() * 255.0;
@@ -137,24 +203,34 @@ impl TextRenderer {
             }
         }
     }
+
+    /// Measures the logical ink width of `text` at `font_size_logical`.
+    #[cfg(test)]
+    pub fn measure_ink_width(&self, text: &str, font_size_logical: f32, weight: FontWeight) -> f32 {
+        let Some(font) = self.font_for(weight) else {
+            return 0.0;
+        };
+        let fonts = [font];
+        let mut layout = Layout::new(CoordinateSystem::PositiveYDown);
+        layout.reset(&LayoutSettings::default());
+        layout.append(&fonts, &TextStyle::new(text, font_size_logical, 0));
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        for g in layout.glyphs() {
+            if g.width > 0 && g.height > 0 {
+                min_x = min_x.min(g.x);
+                max_x = max_x.max(g.x + g.width as f32);
+            }
+        }
+        if min_x.is_finite() && max_x.is_finite() {
+            max_x - min_x
+        } else {
+            0.0
+        }
+    }
 }
 
-fn load_system_semibold_font() -> Option<Font> {
-    let candidates = [
-        // Windows
-        r"C:\Windows\Fonts\seguisb.ttf",
-        r"C:\Windows\Fonts\segoeuib.ttf",
-        r"C:\Windows\Fonts\arialbd.ttf",
-        r"C:\Windows\Fonts\segoeui.ttf",
-        // macOS
-        "/System/Library/Fonts/SFNS.ttf",
-        "/System/Library/Fonts/HelveticaNeue.ttc",
-        // Linux
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-SemiBold.ttf",
-    ];
-
+fn load_first_font(candidates: &[&str]) -> Option<Font> {
     for path in candidates {
         if Path::new(path).exists() {
             if let Ok(bytes) = std::fs::read(path) {

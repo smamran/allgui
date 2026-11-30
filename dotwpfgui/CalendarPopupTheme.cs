@@ -65,6 +65,47 @@ public static class CalendarPopupTheme
         CloseButtonSize,
         CloseButtonSize);
 
+    // Header navigation controls in the lower band of the crimson header (below rings at y <= 77)
+    public const double HeaderNavButtonSize = 28.0;
+    public const double HeaderControlsCenterY = 99.0;
+    public const double HeaderNavPressOffsetY = 0.5;
+    public const double HeaderYearRightX = 404.0;
+
+    public static readonly Rect PrevButtonRect = new(
+        ContentRect.Left,
+        HeaderControlsCenterY - HeaderNavButtonSize * 0.5,
+        HeaderNavButtonSize,
+        HeaderNavButtonSize);
+
+    public static readonly Rect HeaderMonthRect = new(
+        PrevButtonRect.Right + 4.0,
+        HeaderControlsCenterY - 18.0,
+        132.0,
+        36.0);
+
+    public static readonly Rect NextButtonRect = new(
+        HeaderMonthRect.Right + 4.0,
+        HeaderControlsCenterY - HeaderNavButtonSize * 0.5,
+        HeaderNavButtonSize,
+        HeaderNavButtonSize);
+
+    // Faded logo watermark centered inside the dark card body
+    public static readonly Rect WatermarkRect = new(156.0, 245.0, 180.0, 180.0);
+    public const double WatermarkOpacity = 0.12;
+
+    // Monthly calendar grid inside the dark card body (x = 56..436, above Today pill at y = 543)
+    public const int CalendarColumns = 7;
+    public const int CalendarRows = 6;
+    public const double WeekdayHeaderTop = 140.0;
+    public const double WeekdayHeaderHeight = 28.0;
+    public const double GridDividerY = 173.0;
+    public const double GridTop = 180.0;
+    public const double GridColumnWidth = 380.0 / CalendarColumns;
+    public const double GridRowHeight = 54.0;
+    public const double DayPillWidth = 46.0;
+    public const double DayPillHeight = 44.0;
+    public const double DayPillCornerRadius = 12.0;
+
     // Bottom overlapping yellow pill button
     public const double PillWidth = 188.0;
     public const double PillHeight = 46.0;
@@ -77,8 +118,9 @@ public static class CalendarPopupTheme
         PillWidth,
         PillHeight);
 
-    // Pill hover animation duration
+    // Animation durations
     public static readonly TimeSpan PillHoverDuration = TimeSpan.FromMilliseconds(140);
+    public static readonly TimeSpan GlitterDuration = TimeSpan.FromMilliseconds(1800);
 
     // Colors: Dark body
     public static readonly Color BodyGradientTop = Color.FromRgb(0x13, 0x14, 0x18);
@@ -142,6 +184,35 @@ public static class CalendarPopupTheme
     public static readonly Color PillOuterBorder = Color.FromArgb(110, 130, 78, 0);
     public static readonly Color PillTextColor = Color.FromRgb(0x1F, 0x15, 0x00);
 
+    // Colors: Header month/year typography & navigation arrows
+    public static readonly Color HeaderTextColor = Colors.White;
+    public static readonly Color HeaderTextShadowColor = Color.FromArgb(72, 0, 0, 0);
+    public static readonly Color NavHoverFill = Color.FromArgb(52, 0, 0, 0);
+    public static readonly Color NavHoverBorder = Color.FromArgb(48, 255, 255, 255);
+    public static readonly Color NavPressedFill = Color.FromArgb(92, 0, 0, 0);
+    public static readonly Color NavGlyphNormal = Color.FromArgb(220, 255, 255, 255);
+    public static readonly Color NavGlyphHover = Color.FromArgb(255, 255, 255, 255);
+    public static readonly Color NavGlyphPressed = Color.FromArgb(240, 255, 255, 255);
+
+    // Colors: Calendar grid & Today glitter accents
+    public static readonly Color WeekdaySundayColor = Color.FromRgb(0xF8, 0x71, 0x71);
+    public static readonly Color WeekdayDefaultColor = Color.FromRgb(0x98, 0xA0, 0xB3);
+    public static readonly Color GridDividerColor = Color.FromArgb(18, 255, 255, 255);
+    public static readonly Color DaySundayColor = Color.FromRgb(0xF8, 0x71, 0x71);
+    public static readonly Color DayDefaultColor = Color.FromRgb(0xF1, 0xF4, 0xF9);
+    public static readonly Color DayHoverFill = Color.FromArgb(22, 255, 255, 255);
+    public static readonly Color DayHoverBorder = Color.FromArgb(42, 255, 255, 255);
+    public static readonly Color DayPressedFill = Color.FromArgb(36, 255, 255, 255);
+    public static readonly Color DaySelectedFill = Color.FromArgb(30, 255, 255, 255);
+    public static readonly Color DaySelectedBorder = Color.FromArgb(165, 241, 244, 249);
+    public static readonly Color TodayAccentColor = Color.FromRgb(0xFF, 0xC1, 0x07);
+    public static readonly Color TodayBrightGoldColor = Color.FromRgb(0xFF, 0xE2, 0x4D);
+    public static readonly Color TodayCreamWhiteColor = Color.FromRgb(0xFF, 0xF8, 0xDC);
+    public static readonly Color TodayFocusFillTop = Color.FromArgb(52, 255, 226, 77);
+    public static readonly Color TodayFocusFillBottom = Color.FromArgb(26, 255, 193, 7);
+    public static readonly Color TodaySubtleFill = Color.FromArgb(20, 255, 193, 7);
+    public static readonly Color TodaySubtleBorder = Color.FromArgb(190, 255, 193, 7);
+
     /// <summary>
     /// Computes the horizontal center X coordinate for ring index <paramref name="index"/> in [0..3].
     /// </summary>
@@ -153,13 +224,56 @@ public static class CalendarPopupTheme
     }
 
     /// <summary>
+    /// Computes the visual pill rectangle for a calendar grid cell at (<paramref name="row"/>, <paramref name="col"/>).
+    /// </summary>
+    public static Rect GetDayPillRect(int row, int col)
+    {
+        double slotLeft = ContentRect.Left + col * GridColumnWidth;
+        double slotTop = GridTop + row * GridRowHeight;
+        double x = slotLeft + (GridColumnWidth - DayPillWidth) * 0.5;
+        double y = slotTop + (GridRowHeight - DayPillHeight) * 0.5;
+        return new Rect(x, y, DayPillWidth, DayPillHeight);
+    }
+
+    /// <summary>
     /// Hit-tests the circular visual area of the top-right close button.
     /// </summary>
-    public static bool HitTestCloseButton(Point pt)
+    public static bool HitTestCloseButton(Point pt) => HitTestCircle(pt, CloseButtonRect);
+
+    /// <summary>
+    /// Hit-tests the circular visual area of the previous-month arrow button.
+    /// </summary>
+    public static bool HitTestPrevButton(Point pt) => HitTestCircle(pt, PrevButtonRect);
+
+    /// <summary>
+    /// Hit-tests the circular visual area of the next-month arrow button.
+    /// </summary>
+    public static bool HitTestNextButton(Point pt) => HitTestCircle(pt, NextButtonRect);
+
+    /// <summary>
+    /// Hit-tests a calendar day cell pill, returning its flat cell index [0..41] or -1 if none.
+    /// </summary>
+    public static int HitTestDayCellIndex(Point pt)
     {
-        double cx = CloseButtonRect.Left + CloseButtonRect.Width * 0.5;
-        double cy = CloseButtonRect.Top + CloseButtonRect.Height * 0.5;
-        double r = CloseButtonSize * 0.5;
+        for (int row = 0; row < CalendarRows; row++)
+        {
+            for (int col = 0; col < CalendarColumns; col++)
+            {
+                if (HitTestRoundedRect(pt, GetDayPillRect(row, col), DayPillCornerRadius))
+                {
+                    return row * CalendarColumns + col;
+                }
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool HitTestCircle(Point pt, Rect rect)
+    {
+        double cx = rect.Left + rect.Width * 0.5;
+        double cy = rect.Top + rect.Height * 0.5;
+        double r = rect.Width * 0.5;
         double dx = pt.X - cx;
         double dy = pt.Y - cy;
         return dx * dx + dy * dy <= r * r;
@@ -196,11 +310,14 @@ public static class CalendarPopupTheme
     }
 
     /// <summary>
-    /// Hit-tests the red header drag band (including its rounded top corners, excluding the close button).
+    /// Hit-tests the red header drag band (including its rounded top corners, excluding interactive buttons).
     /// </summary>
     public static bool HitTestHeaderDragArea(Point pt)
     {
-        if (!HeaderRect.Contains(pt) || HitTestCloseButton(pt))
+        if (!HeaderRect.Contains(pt)
+            || HitTestCloseButton(pt)
+            || HitTestPrevButton(pt)
+            || HitTestNextButton(pt))
         {
             return false;
         }

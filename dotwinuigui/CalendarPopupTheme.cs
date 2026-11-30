@@ -68,6 +68,30 @@ public static class CalendarPopupTheme
         CloseButtonSize,
         CloseButtonSize);
 
+    // Header lower band: month navigation (< MONTH >) on left, 4-digit year on right
+    public const double HeaderNavButtonSize = 28.0;
+    public static readonly Rect PrevMonthButtonRect = new(54.0, 86.0, HeaderNavButtonSize, HeaderNavButtonSize);
+    public static readonly Rect MonthLabelRect = new(84.0, 84.0, 136.0, 32.0);
+    public static readonly Rect NextMonthButtonRect = new(222.0, 86.0, HeaderNavButtonSize, HeaderNavButtonSize);
+    public static readonly Rect YearLabelRect = new(320.0, 82.0, 84.0, 36.0);
+
+    // Centered body watermark
+    public const double WatermarkCenterX = 246.0;
+    public const double WatermarkCenterY = 335.0;
+    public const double WatermarkSize = 180.0;
+    public const double WatermarkOpacity = 0.12;
+
+    // Calendar grid geometry inside BodyContentArea (380 x 385)
+    public const int CalendarColumns = 7;
+    public const int CalendarRows = 6;
+    public const double WeekdayHeaderHeight = 30.0;
+    public const double WeekdayDividerGap = 6.0;
+    public const double DayCellHeight = 56.0;
+    public const double DayCellPillWidth = 44.0;
+    public const double DayCellPillHeight = 42.0;
+    public const double DayCellPillRadius = 13.0;
+    public const double GlitterDurationSeconds = 1.80;
+
     // Bottom overlapping yellow pill button
     public const double PillWidth = 188.0;
     public const double PillHeight = 46.0;
@@ -133,6 +157,30 @@ public static class CalendarPopupTheme
     public static readonly Color CloseStrokeNormal = Color.FromArgb(170, 255, 255, 255);
     public static readonly Color CloseStrokeHover = Color.FromArgb(235, 255, 255, 255);
     public static readonly Color CloseStrokePressed = Color.FromArgb(245, 255, 255, 255);
+
+    public static readonly Color NavHoverFill = Color.FromArgb(52, 0, 0, 0);
+    public static readonly Color NavHoverBorder = Color.FromArgb(48, 255, 255, 255);
+    public static readonly Color NavPressedFill = Color.FromArgb(92, 0, 0, 0);
+    public static readonly Color NavStrokeNormal = Color.FromArgb(225, 255, 255, 255);
+    public static readonly Color NavStrokeHover = Color.FromArgb(255, 255, 255, 255);
+    public static readonly Color NavStrokePressed = Color.FromArgb(235, 255, 255, 255);
+    public static readonly Color HeaderTextColor = Color.FromArgb(255, 255, 255, 255);
+
+    public static readonly Color SundayCoralColor = Color.FromArgb(255, 0xF8, 0x71, 0x71);
+    public static readonly Color WeekdayMutedColor = Color.FromArgb(255, 0x98, 0xA0, 0xB3);
+    public static readonly Color DayRegularTextColor = Color.FromArgb(255, 0xF1, 0xF4, 0xF9);
+    public static readonly Color GridDividerColor = Color.FromArgb(20, 255, 255, 255);
+    public static readonly Color DayHoverFill = Color.FromArgb(24, 255, 255, 255);
+    public static readonly Color DayHoverBorder = Color.FromArgb(40, 255, 255, 255);
+    public static readonly Color DaySelectedFill = Color.FromArgb(34, 255, 255, 255);
+    public static readonly Color DaySelectedBorder = Color.FromArgb(145, 255, 255, 255);
+    public static readonly Color TodayAccentColor = Color.FromArgb(255, 0xFF, 0xC1, 0x07);
+    public static readonly Color TodayGoldHighlight = Color.FromArgb(255, 0xFF, 0xE2, 0x4D);
+    public static readonly Color TodaySparkleCream = Color.FromArgb(255, 0xFF, 0xF8, 0xDC);
+    public static readonly Color TodayCellFill = Color.FromArgb(30, 0xFF, 0xC1, 0x07);
+    public static readonly Color TodayCellBorder = Color.FromArgb(185, 0xFF, 0xC1, 0x07);
+    public static readonly Color TodayFocusedFill = Color.FromArgb(54, 0xFF, 0xC1, 0x07);
+    public static readonly Color TodayFocusedBorder = Color.FromArgb(255, 0xFF, 0xC1, 0x07);
 
     public static readonly Color PillNormalTop = Color.FromArgb(255, 0xFF, 0xE2, 0x4D);
     public static readonly Color PillNormalMid = Color.FromArgb(255, 0xFF, 0xC2, 0x0E);
@@ -206,6 +254,26 @@ public static class CalendarPopupTheme
     }
 
     /// <summary>
+    /// Strict geometric hit test for the previous-month (&lt;) button (28x28 circular hit target).
+    /// </summary>
+    public static bool HitTestPrevMonthButton(Point p)
+    {
+        double cx = PrevMonthButtonRect.X + PrevMonthButtonRect.Width * 0.5;
+        double cy = PrevMonthButtonRect.Y + PrevMonthButtonRect.Height * 0.5;
+        return HitTestCircle(p, cx, cy, HeaderNavButtonSize * 0.5);
+    }
+
+    /// <summary>
+    /// Strict geometric hit test for the next-month (&gt;) button (28x28 circular hit target).
+    /// </summary>
+    public static bool HitTestNextMonthButton(Point p)
+    {
+        double cx = NextMonthButtonRect.X + NextMonthButtonRect.Width * 0.5;
+        double cy = NextMonthButtonRect.Y + NextMonthButtonRect.Height * 0.5;
+        return HitTestCircle(p, cx, cy, HeaderNavButtonSize * 0.5);
+    }
+
+    /// <summary>
     /// Strict geometric hit test for the bottom overlapping yellow pill button.
     /// </summary>
     public static bool HitTestPillButton(Point p, bool isPressed = false)
@@ -217,11 +285,12 @@ public static class CalendarPopupTheme
     }
 
     /// <summary>
-    /// Strict geometric hit test for the draggable red header band (rounded top corners, square bottom, excluding close button).
+    /// Strict geometric hit test for the draggable red header band (rounded top corners, square bottom,
+    /// excluding close button and month navigation buttons).
     /// </summary>
     public static bool HitTestHeaderDragArea(Point p)
     {
-        if (HitTestCloseButton(p))
+        if (HitTestCloseButton(p) || HitTestPrevMonthButton(p) || HitTestNextMonthButton(p))
         {
             return false;
         }

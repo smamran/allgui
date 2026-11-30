@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import math
 from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Sequence
@@ -59,6 +60,11 @@ WM_LBUTTONDOWN = 0x0201
 WM_LBUTTONUP = 0x0202
 WM_CAPTURECHANGED = 0x0215
 WM_MOUSELEAVE = 0x02A3
+WM_DPICHANGED = 0x02E0
+
+MONITOR_DEFAULTTOPRIMARY = 0x00000001
+MONITOR_DEFAULTTONEAREST = 0x00000002
+LOGPIXELSX = 88
 
 ICON_SMALL = 0
 ICON_BIG = 1
@@ -80,6 +86,7 @@ PixelFormat32bppPARGB = 0x000E200B
 
 SmoothingModeAntiAlias = 4
 PixelOffsetModeHighQuality = 2
+CompositingQualityDefault = 0
 CompositingQualityHighQuality = 2
 InterpolationModeHighQualityBicubic = 7
 TextRenderingHintAntiAliasGridFit = 3
@@ -94,13 +101,21 @@ WrapModeTileFlipXY = 3
 WrapModeClamp = 4
 
 LineCapRound = 2
+LineJoinRound = 2
 DashCapRound = 2
 CombineModeReplace = 0
 
 StringAlignmentNear = 0
 StringAlignmentCenter = 1
+StringAlignmentFar = 2
+StringFormatFlagsNoWrap = 0x00001000
 FontStyleRegular = 0
 FontStyleBold = 1
+
+ColorAdjustTypeDefault = 0
+ColorMatrixFlagsDefault = 0
+MatrixOrderPrepend = 0
+MatrixOrderAppend = 1
 
 
 # ---------------------------------------------------------------------------
@@ -164,6 +179,15 @@ class TRACKMOUSEEVENT(ctypes.Structure):
     ]
 
 
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
 class GdiplusStartupInput(ctypes.Structure):
     _fields_ = [
         ("GdiplusVersion", wintypes.UINT),
@@ -187,6 +211,10 @@ class GpPointF(ctypes.Structure):
         ("X", REAL),
         ("Y", REAL),
     ]
+
+
+class ColorMatrix(ctypes.Structure):
+    _fields_ = [("m", (REAL * 5) * 5)]
 
 
 class GUID(ctypes.Structure):
@@ -213,6 +241,10 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 gdiplus = ctypes.WinDLL("gdiplus", use_last_error=True)
+shlwapi = ctypes.WinDLL("shlwapi", use_last_error=True)
+
+shlwapi.SHCreateMemStream.argtypes = [ctypes.c_void_p, wintypes.UINT]
+shlwapi.SHCreateMemStream.restype = ctypes.c_void_p
 
 # kernel32
 kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
@@ -339,7 +371,26 @@ if hasattr(user32, "SetProcessDPIAware"):
     user32.SetProcessDPIAware.argtypes = []
     user32.SetProcessDPIAware.restype = wintypes.BOOL
 
+if hasattr(user32, "GetDpiForSystem"):
+    user32.GetDpiForSystem.argtypes = []
+    user32.GetDpiForSystem.restype = wintypes.UINT
+
+if hasattr(user32, "GetDpiForWindow"):
+    user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+    user32.GetDpiForWindow.restype = wintypes.UINT
+
+user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+user32.MonitorFromWindow.restype = wintypes.HMONITOR
+
+user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+user32.MonitorFromPoint.restype = wintypes.HMONITOR
+
+user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+user32.GetMonitorInfoW.restype = wintypes.BOOL
+
 # gdi32
+gdi32.GetDeviceCaps.argtypes = [wintypes.HDC, ctypes.c_int]
+gdi32.GetDeviceCaps.restype = ctypes.c_int
 gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
 gdi32.CreateCompatibleDC.restype = wintypes.HDC
 
@@ -382,6 +433,49 @@ gdiplus.GdipCreateBitmapFromScan0.argtypes = [
     ctypes.POINTER(ctypes.c_void_p),
 ]
 gdiplus.GdipCreateBitmapFromScan0.restype = GpStatus
+
+gdiplus.GdipCreateBitmapFromStream.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+gdiplus.GdipCreateBitmapFromStream.restype = GpStatus
+
+gdiplus.GdipGetImageWidth.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.UINT)]
+gdiplus.GdipGetImageWidth.restype = GpStatus
+
+gdiplus.GdipGetImageHeight.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.UINT)]
+gdiplus.GdipGetImageHeight.restype = GpStatus
+
+gdiplus.GdipCreateImageAttributes.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+gdiplus.GdipCreateImageAttributes.restype = GpStatus
+
+gdiplus.GdipDisposeImageAttributes.argtypes = [ctypes.c_void_p]
+gdiplus.GdipDisposeImageAttributes.restype = GpStatus
+
+gdiplus.GdipSetImageAttributesColorMatrix.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_int,
+    wintypes.BOOL,
+    ctypes.POINTER(ColorMatrix),
+    ctypes.c_void_p,
+    ctypes.c_int,
+]
+gdiplus.GdipSetImageAttributesColorMatrix.restype = GpStatus
+
+gdiplus.GdipDrawImageRectRect.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    REAL,
+    REAL,
+    REAL,
+    REAL,
+    REAL,
+    REAL,
+    REAL,
+    REAL,
+    ctypes.c_int,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+]
+gdiplus.GdipDrawImageRectRect.restype = GpStatus
 
 gdiplus.GdipDisposeImage.argtypes = [ctypes.c_void_p]
 gdiplus.GdipDisposeImage.restype = GpStatus
@@ -427,6 +521,12 @@ gdiplus.GdipSetClipPath.restype = GpStatus
 gdiplus.GdipResetClip.argtypes = [ctypes.c_void_p]
 gdiplus.GdipResetClip.restype = GpStatus
 
+gdiplus.GdipScaleWorldTransform.argtypes = [ctypes.c_void_p, REAL, REAL, ctypes.c_int]
+gdiplus.GdipScaleWorldTransform.restype = GpStatus
+
+gdiplus.GdipResetWorldTransform.argtypes = [ctypes.c_void_p]
+gdiplus.GdipResetWorldTransform.restype = GpStatus
+
 # Paths
 gdiplus.GdipCreatePath.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
 gdiplus.GdipCreatePath.restype = GpStatus
@@ -451,6 +551,9 @@ gdiplus.GdipAddPathEllipse.restype = GpStatus
 
 gdiplus.GdipAddPathRectangle.argtypes = [ctypes.c_void_p, REAL, REAL, REAL, REAL]
 gdiplus.GdipAddPathRectangle.restype = GpStatus
+
+gdiplus.GdipAddPathPolygon.argtypes = [ctypes.c_void_p, ctypes.POINTER(GpPointF), ctypes.c_int]
+gdiplus.GdipAddPathPolygon.restype = GpStatus
 
 # Brushes
 gdiplus.GdipCreateSolidFill.argtypes = [ARGB, ctypes.POINTER(ctypes.c_void_p)]
@@ -504,6 +607,9 @@ gdiplus.GdipCreatePen2.restype = GpStatus
 gdiplus.GdipSetPenLineCap197819.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
 gdiplus.GdipSetPenLineCap197819.restype = GpStatus
 
+gdiplus.GdipSetPenLineJoin.argtypes = [ctypes.c_void_p, ctypes.c_int]
+gdiplus.GdipSetPenLineJoin.restype = GpStatus
+
 gdiplus.GdipDeletePen.argtypes = [ctypes.c_void_p]
 gdiplus.GdipDeletePen.restype = GpStatus
 
@@ -554,6 +660,9 @@ gdiplus.GdipSetStringFormatAlign.restype = GpStatus
 gdiplus.GdipSetStringFormatLineAlign.argtypes = [ctypes.c_void_p, ctypes.c_int]
 gdiplus.GdipSetStringFormatLineAlign.restype = GpStatus
 
+gdiplus.GdipSetStringFormatFlags.argtypes = [ctypes.c_void_p, ctypes.c_int]
+gdiplus.GdipSetStringFormatFlags.restype = GpStatus
+
 gdiplus.GdipDeleteStringFormat.argtypes = [ctypes.c_void_p]
 gdiplus.GdipDeleteStringFormat.restype = GpStatus
 
@@ -579,6 +688,47 @@ def enable_dpi_awareness() -> None:
             return
     if hasattr(user32, "SetProcessDPIAware"):
         user32.SetProcessDPIAware()
+
+
+def get_system_dpi() -> int:
+    """Return the current system DPI (defaults to 96 if unavailable)."""
+    if hasattr(user32, "GetDpiForSystem"):
+        dpi = int(user32.GetDpiForSystem())
+        if dpi > 0:
+            return dpi
+    hdc = user32.GetDC(None)
+    if hdc:
+        try:
+            dpi = int(gdi32.GetDeviceCaps(hdc, LOGPIXELSX))
+            if dpi > 0:
+                return dpi
+        finally:
+            user32.ReleaseDC(None, hdc)
+    return 96
+
+
+def get_window_dpi(hwnd: wintypes.HWND | None) -> int:
+    """Return the monitor DPI for hwnd via GetDpiForWindow, falling back to system DPI."""
+    if hwnd and hasattr(user32, "GetDpiForWindow"):
+        dpi = int(user32.GetDpiForWindow(hwnd))
+        if dpi > 0:
+            return dpi
+    return get_system_dpi()
+
+
+def get_monitor_work_area(hwnd: wintypes.HWND | None = None) -> tuple[int, int, int, int]:
+    """Return (left, top, right, bottom) work area for hwnd's monitor or the primary monitor."""
+    if hwnd:
+        hmon = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+    else:
+        hmon = user32.MonitorFromPoint(wintypes.POINT(0, 0), MONITOR_DEFAULTTOPRIMARY)
+    if hmon:
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        if user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            rc = mi.rcWork
+            return (int(rc.left), int(rc.top), int(rc.right), int(rc.bottom))
+    return (0, 0, int(user32.GetSystemMetrics(SM_CXSCREEN)), int(user32.GetSystemMetrics(SM_CYSCREEN)))
 
 
 def check_gp(status: int, operation: str = "GDI+ call") -> None:
@@ -1058,6 +1208,175 @@ class GdipCanvas:
     def reset_clip(self) -> None:
         gdiplus.GdipResetClip(self.g)
 
+    def draw_polyline(
+        self,
+        points: Sequence[tuple[float, float]],
+        color: int,
+        width: float = 1.8,
+        round_cap: bool = True,
+    ) -> None:
+        """Stroke a multi-point open polyline with optional round caps and joins."""
+        if len(points) < 2:
+            return
+        path = ctypes.c_void_p()
+        pen = ctypes.c_void_p()
+        try:
+            check_gp(gdiplus.GdipCreatePath(FillModeWinding, ctypes.byref(path)), "GdipCreatePath")
+            gdiplus.GdipStartPathFigure(path)
+            for (x1, y1), (x2, y2) in zip(points, points[1:]):
+                gdiplus.GdipAddPathLine(path, x1, y1, x2, y2)
+            check_gp(gdiplus.GdipCreatePen1(color, width, UnitPixel, ctypes.byref(pen)), "GdipCreatePen1")
+            if round_cap:
+                gdiplus.GdipSetPenLineCap197819(pen, LineCapRound, LineCapRound, DashCapRound)
+                gdiplus.GdipSetPenLineJoin(pen, LineJoinRound)
+            gdiplus.GdipDrawPath(self.g, pen, path)
+        finally:
+            if pen:
+                gdiplus.GdipDeletePen(pen)
+            if path:
+                gdiplus.GdipDeletePath(path)
+
+    def fill_star_4pt(
+        self,
+        cx: float,
+        cy: float,
+        outer_r: float,
+        inner_r: float,
+        angle_rad: float,
+        color: int,
+    ) -> None:
+        """Fill a crisp 4-point sparkle star centered at (cx, cy)."""
+        pts = (GpPointF * 8)()
+        for i in range(8):
+            theta = angle_rad + i * (math.pi / 4.0)
+            r = outer_r if (i % 2 == 0) else inner_r
+            pts[i] = GpPointF(cx + math.cos(theta) * r, cy + math.sin(theta) * r)
+
+        path = ctypes.c_void_p()
+        brush = ctypes.c_void_p()
+        try:
+            check_gp(gdiplus.GdipCreatePath(FillModeWinding, ctypes.byref(path)), "GdipCreatePath")
+            gdiplus.GdipStartPathFigure(path)
+            gdiplus.GdipAddPathPolygon(path, pts, 8)
+            gdiplus.GdipClosePathFigure(path)
+            check_gp(gdiplus.GdipCreateSolidFill(color, ctypes.byref(brush)), "GdipCreateSolidFill")
+            gdiplus.GdipFillPath(self.g, brush, path)
+        finally:
+            if brush:
+                gdiplus.GdipDeleteBrush(brush)
+            if path:
+                gdiplus.GdipDeletePath(path)
+
+    def draw_image_alpha(
+        self,
+        image: GdipLoadedImage,
+        dst_x: float,
+        dst_y: float,
+        dst_w: float,
+        dst_h: float,
+        alpha: float = 1.0,
+    ) -> None:
+        """Draw a loaded GDI+ image scaled into (dst_x, dst_y, dst_w, dst_h) with global alpha."""
+        if not image.gp_image or alpha <= 0.0:
+            return
+        alpha = max(0.0, min(1.0, alpha))
+        attr = ctypes.c_void_p()
+        gdiplus.GdipSetCompositingQuality(self.g, CompositingQualityDefault)
+        try:
+            check_gp(gdiplus.GdipCreateImageAttributes(ctypes.byref(attr)), "GdipCreateImageAttributes")
+            cm = ColorMatrix()
+            cm.m[0][0] = 1.0
+            cm.m[1][1] = 1.0
+            cm.m[2][2] = 1.0
+            cm.m[3][3] = float(alpha)
+            cm.m[4][4] = 1.0
+            check_gp(
+                gdiplus.GdipSetImageAttributesColorMatrix(
+                    attr,
+                    ColorAdjustTypeDefault,
+                    True,
+                    ctypes.byref(cm),
+                    None,
+                    ColorMatrixFlagsDefault,
+                ),
+                "GdipSetImageAttributesColorMatrix",
+            )
+            check_gp(
+                gdiplus.GdipDrawImageRectRect(
+                    self.g,
+                    image.gp_image,
+                    dst_x,
+                    dst_y,
+                    dst_w,
+                    dst_h,
+                    0.0,
+                    0.0,
+                    float(image.width),
+                    float(image.height),
+                    UnitPixel,
+                    attr,
+                    None,
+                    None,
+                ),
+                "GdipDrawImageRectRect",
+            )
+        finally:
+            if attr:
+                gdiplus.GdipDisposeImageAttributes(attr)
+            gdiplus.GdipSetCompositingQuality(self.g, CompositingQualityHighQuality)
+
+    def draw_text(
+        self,
+        text: str,
+        rect_x: float,
+        rect_y: float,
+        rect_w: float,
+        rect_h: float,
+        family_name: str,
+        fallback_family: str,
+        size_px: float,
+        color: int,
+        bold: bool = False,
+        align: int = StringAlignmentCenter,
+        line_align: int = StringAlignmentCenter,
+        no_wrap: bool = True,
+    ) -> None:
+        """Draw anti-aliased text inside a rect with configurable alignment."""
+        family = ctypes.c_void_p()
+        font = ctypes.c_void_p()
+        fmt = ctypes.c_void_p()
+        brush = ctypes.c_void_p()
+        try:
+            status = gdiplus.GdipCreateFontFamilyFromName(family_name, None, ctypes.byref(family))
+            style = FontStyleBold if bold else FontStyleRegular
+            fallback_style = FontStyleBold if (bold or "semibold" in family_name.lower()) else FontStyleRegular
+            if status != 0:
+                status = gdiplus.GdipCreateFontFamilyFromName(fallback_family, None, ctypes.byref(family))
+                style = fallback_style
+            if status != 0:
+                check_gp(gdiplus.GdipCreateFontFamilyFromName("Arial", None, ctypes.byref(family)), "FontFamilyFallback")
+                style = fallback_style
+
+            check_gp(gdiplus.GdipCreateFont(family, size_px, style, UnitPixel, ctypes.byref(font)), "GdipCreateFont")
+            check_gp(gdiplus.GdipCreateStringFormat(0, 0, ctypes.byref(fmt)), "GdipCreateStringFormat")
+            gdiplus.GdipSetStringFormatAlign(fmt, align)
+            gdiplus.GdipSetStringFormatLineAlign(fmt, line_align)
+            if no_wrap:
+                gdiplus.GdipSetStringFormatFlags(fmt, StringFormatFlagsNoWrap)
+            check_gp(gdiplus.GdipCreateSolidFill(color, ctypes.byref(brush)), "GdipCreateSolidFill")
+
+            layout_rect = GpRectF(rect_x, rect_y, rect_w, rect_h)
+            gdiplus.GdipDrawString(self.g, text, -1, font, ctypes.byref(layout_rect), fmt, brush)
+        finally:
+            if brush:
+                gdiplus.GdipDeleteBrush(brush)
+            if fmt:
+                gdiplus.GdipDeleteStringFormat(fmt)
+            if font:
+                gdiplus.GdipDeleteFont(font)
+            if family:
+                gdiplus.GdipDeleteFontFamily(family)
+
     def draw_centered_text(
         self,
         text: str,
@@ -1072,34 +1391,66 @@ class GdipCanvas:
         bold: bool = False,
     ) -> None:
         """Draw vertically & horizontally centered anti-aliased text inside a rect."""
-        family = ctypes.c_void_p()
-        font = ctypes.c_void_p()
-        fmt = ctypes.c_void_p()
-        brush = ctypes.c_void_p()
+        self.draw_text(
+            text=text,
+            rect_x=rect_x,
+            rect_y=rect_y,
+            rect_w=rect_w,
+            rect_h=rect_h,
+            family_name=family_name,
+            fallback_family=fallback_family,
+            size_px=size_px,
+            color=color,
+            bold=bold,
+            align=StringAlignmentCenter,
+            line_align=StringAlignmentCenter,
+            no_wrap=False,
+        )
+
+
+def _release_com_stream(stream_ptr: ctypes.c_void_p) -> None:
+    """Invoke IUnknown::Release on a COM IStream pointer."""
+    if not stream_ptr:
+        return
+    vtable = ctypes.cast(stream_ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    release_fn = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])
+    release_fn(stream_ptr)
+
+
+@dataclass
+class GdipLoadedImage:
+    """In-memory GDI+ bitmap decoded from PNG/image bytes."""
+
+    gp_image: ctypes.c_void_p
+    width: int
+    height: int
+
+    @classmethod
+    def from_bytes(cls, data: bytes) -> GdipLoadedImage:
+        buf = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
+        stream = shlwapi.SHCreateMemStream(ctypes.byref(buf), len(data))
+        if not stream:
+            raise RuntimeError("SHCreateMemStream failed to allocate memory stream")
+
+        gp_image = ctypes.c_void_p()
         try:
-            status = gdiplus.GdipCreateFontFamilyFromName(family_name, None, ctypes.byref(family))
-            style = FontStyleBold if bold else FontStyleRegular
-            if status != 0:
-                status = gdiplus.GdipCreateFontFamilyFromName(fallback_family, None, ctypes.byref(family))
-                style = FontStyleBold
-            if status != 0:
-                check_gp(gdiplus.GdipCreateFontFamilyFromName("Arial", None, ctypes.byref(family)), "FontFamilyFallback")
-                style = FontStyleBold
-
-            check_gp(gdiplus.GdipCreateFont(family, size_px, style, UnitPixel, ctypes.byref(font)), "GdipCreateFont")
-            check_gp(gdiplus.GdipCreateStringFormat(0, 0, ctypes.byref(fmt)), "GdipCreateStringFormat")
-            gdiplus.GdipSetStringFormatAlign(fmt, StringAlignmentCenter)
-            gdiplus.GdipSetStringFormatLineAlign(fmt, StringAlignmentCenter)
-            check_gp(gdiplus.GdipCreateSolidFill(color, ctypes.byref(brush)), "GdipCreateSolidFill")
-
-            layout_rect = GpRectF(rect_x, rect_y, rect_w, rect_h)
-            gdiplus.GdipDrawString(self.g, text, -1, font, ctypes.byref(layout_rect), fmt, brush)
+            check_gp(
+                gdiplus.GdipCreateBitmapFromStream(ctypes.c_void_p(stream), ctypes.byref(gp_image)),
+                "GdipCreateBitmapFromStream",
+            )
+            w = wintypes.UINT()
+            h = wintypes.UINT()
+            check_gp(gdiplus.GdipGetImageWidth(gp_image, ctypes.byref(w)), "GdipGetImageWidth")
+            check_gp(gdiplus.GdipGetImageHeight(gp_image, ctypes.byref(h)), "GdipGetImageHeight")
+            return cls(gp_image=gp_image, width=int(w.value), height=int(h.value))
+        except Exception:
+            if gp_image:
+                gdiplus.GdipDisposeImage(gp_image)
+            raise
         finally:
-            if brush:
-                gdiplus.GdipDeleteBrush(brush)
-            if fmt:
-                gdiplus.GdipDeleteStringFormat(fmt)
-            if font:
-                gdiplus.GdipDeleteFont(font)
-            if family:
-                gdiplus.GdipDeleteFontFamily(family)
+            _release_com_stream(ctypes.c_void_p(stream))
+
+    def dispose(self) -> None:
+        if self.gp_image:
+            gdiplus.GdipDisposeImage(self.gp_image)
+            self.gp_image = ctypes.c_void_p()

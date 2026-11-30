@@ -11,10 +11,7 @@ public final class Main {
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> {
-            FramelessPopupWindow window = new FramelessPopupWindow(
-                    "Today",
-                    PopupContentHook.EMPTY,
-                    () -> System.out.println("Pill button clicked: Today"));
+            FramelessPopupWindow window = new FramelessPopupWindow();
             window.setVisible(true);
         });
     }

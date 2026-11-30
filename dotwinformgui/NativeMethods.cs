@@ -20,6 +20,7 @@ internal static partial class NativeMethods
     internal const int WM_LBUTTONUP = 0x0202;
     internal const int WM_CAPTURECHANGED = 0x0215;
     internal const int WM_MOUSELEAVE = 0x02A3;
+    internal const int WM_DPICHANGED = 0x02E0;
     internal const int WM_SETICON = 0x0080;
 
     internal const int ICON_SMALL = 0;
@@ -192,4 +193,7 @@ internal static partial class NativeMethods
         uint Msg,
         IntPtr wParam,
         IntPtr lParam);
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    internal static partial uint GetDpiForWindow(IntPtr hwnd);
 }

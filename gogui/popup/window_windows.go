@@ -9,7 +9,6 @@ import (
 	"time"
 	"unsafe"
 
-	"golang.org/x/image/font"
 	"golang.org/x/sys/windows"
 
 	"gogui/gfx"
@@ -22,6 +21,10 @@ var (
 
 	procSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
 	procSetProcessDPIAware            = user32.NewProc("SetProcessDPIAware")
+	procGetDpiForWindow               = user32.NewProc("GetDpiForWindow")
+	procGetDpiForSystem               = user32.NewProc("GetDpiForSystem")
+	procMonitorFromWindow             = user32.NewProc("MonitorFromWindow")
+	procGetMonitorInfoW               = user32.NewProc("GetMonitorInfoW")
 	procRegisterClassExW              = user32.NewProc("RegisterClassExW")
 	procCreateWindowExW               = user32.NewProc("CreateWindowExW")
 	procDefWindowProcW                = user32.NewProc("DefWindowProcW")
@@ -33,6 +36,7 @@ var (
 	procUpdateLayeredWindow           = user32.NewProc("UpdateLayeredWindow")
 	procSetWindowPos                  = user32.NewProc("SetWindowPos")
 	procGetWindowRect                 = user32.NewProc("GetWindowRect")
+	procCopyRect                      = user32.NewProc("CopyRect")
 	procGetCursorPos                  = user32.NewProc("GetCursorPos")
 	procScreenToClient                = user32.NewProc("ScreenToClient")
 	procSetCapture                    = user32.NewProc("SetCapture")
@@ -54,6 +58,7 @@ var (
 	procCreateDIBSection   = gdi32.NewProc("CreateDIBSection")
 	procSelectObject       = gdi32.NewProc("SelectObject")
 	procDeleteObject       = gdi32.NewProc("DeleteObject")
+	procGetDeviceCaps      = gdi32.NewProc("GetDeviceCaps")
 
 	procGetModuleHandleW = kernel32.NewProc("GetModuleHandleW")
 )
@@ -74,6 +79,7 @@ const (
 	wmLButtonUp      = 0x0202
 	wmCaptureChanged = 0x0215
 	wmMouseLeave     = 0x02A3
+	wmDpiChanged     = 0x02E0
 
 	vkEscape = 0x1B
 
@@ -82,8 +88,12 @@ const (
 	swShow = 5
 
 	swpNoSize     = 0x0001
+	swpNoMove     = 0x0002
 	swpNoZOrder   = 0x0004
 	swpNoActivate = 0x0010
+
+	monitorDefaultToNearest = 2
+	logPixelsX              = 88
 
 	tmeLeave = 0x00000002
 
@@ -106,6 +116,7 @@ const (
 	smCySmIcon = 50
 
 	timerIDHover = 1
+	timerIDAnim  = 2
 )
 
 type point struct {
@@ -118,6 +129,13 @@ type size struct {
 
 type rect struct {
 	Left, Top, Right, Bottom int32
+}
+
+type monitorInfo struct {
+	CbSize    uint32
+	RcMonitor rect
+	RcWork    rect
+	DwFlags   uint32
 }
 
 type blendFunction struct {
@@ -180,10 +198,14 @@ type trackMouseEvent struct {
 
 // Config configures the layered desktop popup window.
 type Config struct {
-	Title       string
-	PillLabel   string
-	OnPillClick func()
-	Hooks       ContentHooks
+	Title        string
+	PillLabel    string
+	HeaderLabels func() (month, year string)
+	OnPrevMonth  func()
+	OnNextMonth  func()
+	OnPillClick  func()
+	OnUpdate     func(now time.Time) bool
+	Hooks        ContentHooks
 }
 
 // Window manages the native Win32 layered popup window and event loop.
@@ -195,8 +217,14 @@ type Window struct {
 	oldBmp   uintptr
 	dibBytes []byte
 
-	canvas   *gfx.Canvas
-	pillFont font.Face
+	canvas     *gfx.Canvas
+	baseCanvas *gfx.Canvas
+	fonts      Fonts
+
+	dpi   uint32
+	scale float64
+	physW int
+	physH int
 
 	cursorArrow uintptr
 	cursorHand  uintptr
@@ -208,14 +236,17 @@ type Window struct {
 	dragStartWin    rect
 
 	capturingClose bool
+	capturingPrev  bool
+	capturingNext  bool
 	capturingPill  bool
 
 	trackingLeave bool
 
-	animActive bool
-	animStart  time.Time
-	animFrom   float64
-	animTo     float64
+	animActive     bool
+	animStart      time.Time
+	animFrom       float64
+	animTo         float64
+	animLoopActive bool
 }
 
 var activeWindow *Window
@@ -227,12 +258,6 @@ func Run(cfg Config) error {
 
 	enableDPIAwareness()
 
-	pillFont, err := LoadPillFont()
-	if err != nil {
-		return err
-	}
-	defer pillFont.Close()
-
 	if cfg.Title == "" {
 		cfg.Title = "GoGUI"
 	}
@@ -241,19 +266,15 @@ func Run(cfg Config) error {
 	}
 
 	w := &Window{
-		cfg:      cfg,
-		canvas:   gfx.NewCanvas(WindowWidth, WindowHeight),
-		pillFont: pillFont,
+		cfg:   cfg,
+		scale: 1.0,
 		state: RenderState{
 			PillLabel: cfg.PillLabel,
 		},
 	}
 	activeWindow = w
 	defer func() { activeWindow = nil }()
-
-	if err := w.initDIB(); err != nil {
-		return err
-	}
+	defer func() { w.fonts.Close() }()
 	defer w.freeDIB()
 
 	w.cursorArrow, _, _ = procLoadCursorW.Call(0, uintptr(idcArrow))
@@ -286,16 +307,18 @@ func Run(cfg Config) error {
 		return regErr
 	}
 
-	startX, startY := centeredWindowPos()
+	initDPI := querySystemDPI()
+	initW, initH := ScaledWindowSize(initDPI)
+	startX, startY := centeredWorkAreaPos(0, int32(initW), int32(initH))
 	hwnd, _, createErr := procCreateWindowExW.Call(
 		uintptr(wsExLayered),
 		uintptr(unsafe.Pointer(className)),
 		uintptr(unsafe.Pointer(winTitle)),
-		uintptr(wsPopup|wsVisible),
+		uintptr(wsPopup),
 		uintptr(startX),
 		uintptr(startY),
-		uintptr(WindowWidth),
-		uintptr(WindowHeight),
+		uintptr(initW),
+		uintptr(initH),
 		0,
 		0,
 		hInst,
@@ -305,6 +328,24 @@ func Run(cfg Config) error {
 		return createErr
 	}
 	w.hwnd = hwnd
+
+	actualDPI := queryWindowDPI(hwnd)
+	if err := w.applyDPI(actualDPI); err != nil {
+		procDestroyWindow.Call(hwnd)
+		return err
+	}
+	if w.physW != initW || w.physH != initH || actualDPI != initDPI {
+		nx, ny := centeredWorkAreaPos(hwnd, int32(w.physW), int32(w.physH))
+		procSetWindowPos.Call(
+			hwnd,
+			0,
+			uintptr(nx),
+			uintptr(ny),
+			uintptr(w.physW),
+			uintptr(w.physH),
+			uintptr(swpNoZOrder|swpNoActivate),
+		)
+	}
 
 	w.redraw()
 	procShowWindow.Call(hwnd, swShow)
@@ -342,30 +383,75 @@ func enableDPIAwareness() {
 	}
 }
 
-func centeredWindowPos() (int32, int32) {
-	var wa rect
-	ret, _, _ := procSystemParametersInfoW.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&wa)), 0)
-	if ret == 0 {
-		return 160, 100
+func querySystemDPI() uint32 {
+	if err := procGetDpiForSystem.Find(); err == nil {
+		r, _, _ := procGetDpiForSystem.Call()
+		if r > 0 {
+			return uint32(r)
+		}
 	}
-	x := wa.Left + (wa.Right-wa.Left-WindowWidth)/2
-	y := wa.Top + (wa.Bottom-wa.Top-WindowHeight)/2
+	screenDC, _, _ := procGetDC.Call(0)
+	if screenDC != 0 {
+		dpi, _, _ := procGetDeviceCaps.Call(screenDC, logPixelsX)
+		procReleaseDC.Call(0, screenDC)
+		if dpi > 0 {
+			return uint32(dpi)
+		}
+	}
+	return 96
+}
+
+func queryWindowDPI(hwnd uintptr) uint32 {
+	if hwnd != 0 {
+		if err := procGetDpiForWindow.Find(); err == nil {
+			r, _, _ := procGetDpiForWindow.Call(hwnd)
+			if r > 0 {
+				return uint32(r)
+			}
+		}
+	}
+	return querySystemDPI()
+}
+
+func centeredWorkAreaPos(hwnd uintptr, physW, physH int32) (int32, int32) {
+	var wa rect
+	gotWorkArea := false
+	if hwnd != 0 && procMonitorFromWindow.Find() == nil && procGetMonitorInfoW.Find() == nil {
+		hMon, _, _ := procMonitorFromWindow.Call(hwnd, monitorDefaultToNearest)
+		if hMon != 0 {
+			var mi monitorInfo
+			mi.CbSize = uint32(unsafe.Sizeof(mi))
+			ret, _, _ := procGetMonitorInfoW.Call(hMon, uintptr(unsafe.Pointer(&mi)))
+			if ret != 0 {
+				wa = mi.RcWork
+				gotWorkArea = true
+			}
+		}
+	}
+	if !gotWorkArea {
+		ret, _, _ := procSystemParametersInfoW.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&wa)), 0)
+		if ret == 0 {
+			return 160, 100
+		}
+	}
+	x := wa.Left + (wa.Right-wa.Left-physW)/2
+	y := wa.Top + (wa.Bottom-wa.Top-physH)/2
 	return x, y
 }
 
-func (w *Window) initDIB() error {
+func createDIB(physW, physH int) (memDC, hBmp, oldBmp uintptr, dibBytes []byte, err error) {
 	screenDC, _, _ := procGetDC.Call(0)
 	memDC, _, dcErr := procCreateCompatibleDC.Call(screenDC)
 	procReleaseDC.Call(0, screenDC)
 	if memDC == 0 {
-		return dcErr
+		return 0, 0, 0, nil, dcErr
 	}
 
 	bi := bitmapInfo{
 		BmiHeader: bitmapInfoHeader{
 			BiSize:        uint32(unsafe.Sizeof(bitmapInfoHeader{})),
-			BiWidth:       WindowWidth,
-			BiHeight:      -WindowHeight, // negative = top-down DIB
+			BiWidth:       int32(physW),
+			BiHeight:      -int32(physH), // negative = top-down DIB
 			BiPlanes:      1,
 			BiBitCount:    32,
 			BiCompression: biRGB,
@@ -383,14 +469,58 @@ func (w *Window) initDIB() error {
 	)
 	if hBmp == 0 || bits == nil {
 		procDeleteDC.Call(memDC)
-		return bmpErr
+		return 0, 0, 0, nil, bmpErr
 	}
 
-	oldBmp, _, _ := procSelectObject.Call(memDC, hBmp)
+	oldBmp, _, _ = procSelectObject.Call(memDC, hBmp)
+	dibBytes = unsafe.Slice((*byte)(bits), physW*physH*4)
+	return memDC, hBmp, oldBmp, dibBytes, nil
+}
+
+func (w *Window) applyDPI(dpi uint32) error {
+	if dpi == 0 {
+		dpi = 96
+	}
+	if w.dpi == dpi && w.canvas != nil && w.baseCanvas != nil && len(w.dibBytes) > 0 {
+		return nil
+	}
+
+	scale := ScaleForDPI(dpi)
+	physW, physH := ScaledWindowSize(dpi)
+
+	fonts, err := LoadFontsForDPI(float64(dpi))
+	if err != nil {
+		return err
+	}
+
+	memDC, hBmp, oldBmp, dibBytes, err := createDIB(physW, physH)
+	if err != nil {
+		fonts.Close()
+		return err
+	}
+
+	baseCanvas := gfx.NewScaledCanvas(physW, physH, scale)
+	RenderBase(baseCanvas)
+	canvas := gfx.NewScaledCanvas(physW, physH, scale)
+
+	w.freeDIB()
+	w.fonts.Close()
+
 	w.memDC = memDC
 	w.hBmp = hBmp
 	w.oldBmp = oldBmp
-	w.dibBytes = unsafe.Slice((*byte)(bits), WindowWidth*WindowHeight*4)
+	w.dibBytes = dibBytes
+	w.fonts = fonts
+	w.baseCanvas = baseCanvas
+	w.canvas = canvas
+	w.dpi = dpi
+	w.scale = scale
+	w.physW = physW
+	w.physH = physH
+
+	if w.cfg.Hooks.OnDPIChanged != nil {
+		w.cfg.Hooks.OnDPIChanged(dpi)
+	}
 	return nil
 }
 
@@ -411,13 +541,17 @@ func (w *Window) freeDIB() {
 }
 
 func (w *Window) redraw() {
-	if w.hwnd == 0 || len(w.dibBytes) == 0 {
+	if w.hwnd == 0 || len(w.dibBytes) == 0 || w.physW <= 0 || w.physH <= 0 {
 		return
 	}
-	RenderFrame(w.canvas, w.state, w.pillFont, w.cfg.Hooks)
+	w.state.Now = time.Now()
+	if w.cfg.HeaderLabels != nil {
+		w.state.HeaderMonth, w.state.HeaderYear = w.cfg.HeaderLabels()
+	}
+	RenderWithBase(w.canvas, w.baseCanvas, w.state, w.fonts, w.cfg.Hooks)
 	w.canvas.ToPremulBGRA(w.dibBytes)
 
-	sz := size{CX: WindowWidth, CY: WindowHeight}
+	sz := size{CX: int32(w.physW), CY: int32(w.physH)}
 	srcPt := point{X: 0, Y: 0}
 	blend := blendFunction{
 		BlendOp:             acSrcOver,
@@ -436,6 +570,20 @@ func (w *Window) redraw() {
 		uintptr(unsafe.Pointer(&blend)),
 		uintptr(ulwAlpha),
 	)
+}
+
+func (w *Window) syncAnimLoop() {
+	if w.cfg.OnUpdate == nil || w.hwnd == 0 {
+		return
+	}
+	need := w.cfg.OnUpdate(time.Now())
+	if need && !w.animLoopActive {
+		w.animLoopActive = true
+		procSetTimer.Call(w.hwnd, timerIDAnim, 16, 0)
+	} else if !need && w.animLoopActive {
+		w.animLoopActive = false
+		procKillTimer.Call(w.hwnd, timerIDAnim)
+	}
 }
 
 func (w *Window) startHoverAnim(hovered bool) {
@@ -486,7 +634,7 @@ func (w *Window) ensureTrackLeave() {
 }
 
 func (w *Window) isInteractiveAt(x, y float64) bool {
-	if HitTestClose(x, y) || HitTestPill(x, y, w.state.PillPressed) {
+	if HitTestClose(x, y) || HitTestPrevMonth(x, y) || HitTestNextMonth(x, y) || HitTestPill(x, y, w.state.PillPressed) {
 		return true
 	}
 	if w.cfg.Hooks.HitTestContent != nil && w.cfg.Hooks.HitTestContent(x, y, ContentRect) {
@@ -495,10 +643,23 @@ func (w *Window) isInteractiveAt(x, y float64) bool {
 	return false
 }
 
-func clientCoords(lParam uintptr) (float64, float64) {
+func updateCaptureState(inside bool, pressed, hovered *bool) bool {
+	if inside == *pressed && inside == *hovered {
+		return false
+	}
+	*pressed = inside
+	*hovered = inside
+	return true
+}
+
+func (w *Window) logicalClientCoords(lParam uintptr) (float64, float64) {
 	x := float64(int16(lParam & 0xFFFF))
 	y := float64(int16((lParam >> 16) & 0xFFFF))
-	return x, y
+	s := w.scale
+	if s <= 0 {
+		s = 1.0
+	}
+	return x / s, y / s
 }
 
 func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
@@ -512,12 +673,58 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	case wmEraseBkgnd:
 		return 1
 
+	case wmDpiChanged:
+		newDPI := uint32(wParam & 0xFFFF)
+		if newDPI == 0 {
+			newDPI = queryWindowDPI(hwnd)
+		}
+		var suggested rect
+		hasSuggested := false
+		if lParam != 0 {
+			if ret, _, _ := procCopyRect.Call(uintptr(unsafe.Pointer(&suggested)), lParam); ret != 0 {
+				hasSuggested = true
+			}
+		}
+		if err := w.applyDPI(newDPI); err == nil {
+			if hasSuggested {
+				procSetWindowPos.Call(
+					hwnd,
+					0,
+					uintptr(suggested.Left),
+					uintptr(suggested.Top),
+					uintptr(w.physW),
+					uintptr(w.physH),
+					uintptr(swpNoZOrder|swpNoActivate),
+				)
+			} else {
+				procSetWindowPos.Call(
+					hwnd,
+					0,
+					0,
+					0,
+					uintptr(w.physW),
+					uintptr(w.physH),
+					uintptr(swpNoMove|swpNoZOrder|swpNoActivate),
+				)
+			}
+			if w.dragging {
+				procGetCursorPos.Call(uintptr(unsafe.Pointer(&w.dragStartCursor)))
+				procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&w.dragStartWin)))
+			}
+			w.redraw()
+		}
+		return 0
+
 	case wmSetCursor:
 		if uint16(lParam&0xFFFF) == htClient {
 			var pt point
 			procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
 			procScreenToClient.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
-			if w.isInteractiveAt(float64(pt.X), float64(pt.Y)) {
+			s := w.scale
+			if s <= 0 {
+				s = 1.0
+			}
+			if w.isInteractiveAt(float64(pt.X)/s, float64(pt.Y)/s) {
 				procSetCursor.Call(w.cursorHand)
 			} else {
 				procSetCursor.Call(w.cursorArrow)
@@ -532,17 +739,38 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 
 	case wmTimer:
-		if wParam == timerIDHover {
+		switch wParam {
+		case timerIDHover:
 			w.stepHoverAnim()
+			return 0
+		case timerIDAnim:
+			w.syncAnimLoop()
+			w.redraw()
 			return 0
 		}
 
 	case wmLButtonDown:
-		x, y := clientCoords(lParam)
+		x, y := w.logicalClientCoords(lParam)
 		if HitTestClose(x, y) {
 			w.capturingClose = true
 			w.state.ClosePressed = true
 			w.state.CloseHovered = true
+			procSetCapture.Call(hwnd)
+			w.redraw()
+			return 0
+		}
+		if HitTestPrevMonth(x, y) {
+			w.capturingPrev = true
+			w.state.PrevPressed = true
+			w.state.PrevHovered = true
+			procSetCapture.Call(hwnd)
+			w.redraw()
+			return 0
+		}
+		if HitTestNextMonth(x, y) {
+			w.capturingNext = true
+			w.state.NextPressed = true
+			w.state.NextHovered = true
 			procSetCapture.Call(hwnd)
 			w.redraw()
 			return 0
@@ -563,6 +791,7 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			return 0
 		}
 		if w.cfg.Hooks.OnContentDown != nil && w.cfg.Hooks.OnContentDown(x, y, ContentRect) {
+			w.syncAnimLoop()
 			w.redraw()
 			return 0
 		}
@@ -587,31 +816,32 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			return 0
 		}
 
-		x, y := clientCoords(lParam)
+		x, y := w.logicalClientCoords(lParam)
 		needRedraw := false
 
-		if w.capturingClose {
-			inside := HitTestClose(x, y)
-			if inside != w.state.ClosePressed || inside != w.state.CloseHovered {
-				w.state.ClosePressed = inside
-				w.state.CloseHovered = inside
+		switch {
+		case w.capturingClose:
+			needRedraw = updateCaptureState(HitTestClose(x, y), &w.state.ClosePressed, &w.state.CloseHovered)
+		case w.capturingPrev:
+			needRedraw = updateCaptureState(HitTestPrevMonth(x, y), &w.state.PrevPressed, &w.state.PrevHovered)
+		case w.capturingNext:
+			needRedraw = updateCaptureState(HitTestNextMonth(x, y), &w.state.NextPressed, &w.state.NextHovered)
+		case w.capturingPill:
+			needRedraw = updateCaptureState(HitTestPill(x, y, false), &w.state.PillPressed, &w.state.PillHovered)
+		default:
+			if hov := HitTestClose(x, y); hov != w.state.CloseHovered {
+				w.state.CloseHovered = hov
 				needRedraw = true
 			}
-		} else if w.capturingPill {
-			inside := HitTestPill(x, y, false)
-			if inside != w.state.PillPressed || inside != w.state.PillHovered {
-				w.state.PillPressed = inside
-				w.state.PillHovered = inside
+			if hov := HitTestPrevMonth(x, y); hov != w.state.PrevHovered {
+				w.state.PrevHovered = hov
 				needRedraw = true
 			}
-		} else {
-			closeHov := HitTestClose(x, y)
-			pillHov := HitTestPill(x, y, false)
-			if closeHov != w.state.CloseHovered {
-				w.state.CloseHovered = closeHov
+			if hov := HitTestNextMonth(x, y); hov != w.state.NextHovered {
+				w.state.NextHovered = hov
 				needRedraw = true
 			}
-			if pillHov != w.state.PillHovered {
+			if pillHov := HitTestPill(x, y, false); pillHov != w.state.PillHovered {
 				w.state.PillHovered = pillHov
 				w.startHoverAnim(pillHov)
 			}
@@ -626,7 +856,7 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 
 	case wmLButtonUp:
-		x, y := clientCoords(lParam)
+		x, y := w.logicalClientCoords(lParam)
 		if w.dragging {
 			w.dragging = false
 			procReleaseCapture.Call()
@@ -645,6 +875,32 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			w.redraw()
 			return 0
 		}
+		if w.capturingPrev {
+			clicked := HitTestPrevMonth(x, y)
+			w.capturingPrev = false
+			w.state.PrevPressed = false
+			w.state.PrevHovered = clicked
+			procReleaseCapture.Call()
+			if clicked && w.cfg.OnPrevMonth != nil {
+				w.cfg.OnPrevMonth()
+			}
+			w.syncAnimLoop()
+			w.redraw()
+			return 0
+		}
+		if w.capturingNext {
+			clicked := HitTestNextMonth(x, y)
+			w.capturingNext = false
+			w.state.NextPressed = false
+			w.state.NextHovered = clicked
+			procReleaseCapture.Call()
+			if clicked && w.cfg.OnNextMonth != nil {
+				w.cfg.OnNextMonth()
+			}
+			w.syncAnimLoop()
+			w.redraw()
+			return 0
+		}
 		if w.capturingPill {
 			clicked := HitTestPill(x, y, false)
 			w.capturingPill = false
@@ -652,13 +908,15 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			w.state.PillHovered = clicked
 			w.startHoverAnim(clicked)
 			procReleaseCapture.Call()
-			w.redraw()
 			if clicked && w.cfg.OnPillClick != nil {
 				w.cfg.OnPillClick()
 			}
+			w.syncAnimLoop()
+			w.redraw()
 			return 0
 		}
 		if w.cfg.Hooks.OnContentUp != nil && w.cfg.Hooks.OnContentUp(x, y, ContentRect) {
+			w.syncAnimLoop()
 			w.redraw()
 			return 0
 		}
@@ -671,9 +929,20 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			w.state.CloseHovered = false
 			needRedraw = true
 		}
+		if !w.capturingPrev && w.state.PrevHovered {
+			w.state.PrevHovered = false
+			needRedraw = true
+		}
+		if !w.capturingNext && w.state.NextHovered {
+			w.state.NextHovered = false
+			needRedraw = true
+		}
 		if !w.capturingPill && w.state.PillHovered {
 			w.state.PillHovered = false
 			w.startHoverAnim(false)
+		}
+		if w.cfg.Hooks.OnContentLeave != nil && w.cfg.Hooks.OnContentLeave() {
+			needRedraw = true
 		}
 		if needRedraw {
 			w.redraw()
@@ -686,6 +955,16 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		if w.capturingClose || w.state.ClosePressed {
 			w.capturingClose = false
 			w.state.ClosePressed = false
+			needRedraw = true
+		}
+		if w.capturingPrev || w.state.PrevPressed {
+			w.capturingPrev = false
+			w.state.PrevPressed = false
+			needRedraw = true
+		}
+		if w.capturingNext || w.state.NextPressed {
+			w.capturingNext = false
+			w.state.NextPressed = false
 			needRedraw = true
 		}
 		if w.capturingPill || w.state.PillPressed {
@@ -702,6 +981,10 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		if w.animActive {
 			w.animActive = false
 			procKillTimer.Call(hwnd, timerIDHover)
+		}
+		if w.animLoopActive {
+			w.animLoopActive = false
+			procKillTimer.Call(hwnd, timerIDAnim)
 		}
 		procPostQuitMessage.Call(0)
 		return 0

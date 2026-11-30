@@ -1,10 +1,12 @@
 #include "window.h"
+#include "calendar.h"
 #include "resource.h"
 
 #include <wchar.h>
 
 #define CGUI_CLASS_NAME     L"CguiLayeredPopupClass"
 #define TIMER_PILL_HOVER    1
+#define TIMER_GLITTER       2
 #define PILL_HOVER_ANIM_MS  140.0f
 #define TIMER_INTERVAL_MS   16
 
@@ -22,13 +24,35 @@ static void startPillHoverAnimation(CguiWindow *win) {
     SetTimer(win->state.hwnd, TIMER_PILL_HOVER, TIMER_INTERVAL_MS, NULL);
 }
 
+static void stopGlitterAnimation(CguiWindow *win) {
+    if (!win) return;
+    win->state.glitterActive = false;
+    win->state.glitterElapsedMs = 0.0f;
+    if (win->state.hwnd) {
+        KillTimer(win->state.hwnd, TIMER_GLITTER);
+    }
+}
+
+static void triggerGlitterBurst(CguiWindow *win) {
+    if (!win || !win->state.hwnd) return;
+    CguiState *s = &win->state;
+    s->glitterActive = true;
+    s->glitterStartTickMs = GetTickCount64();
+    s->glitterElapsedMs = 0.0f;
+    s->glitterSeed += 1u;
+    SetTimer(s->hwnd, TIMER_GLITTER, TIMER_INTERVAL_MS, NULL);
+}
+
 static bool updateHoverAtPoint(CguiWindow *win, int px, int py) {
     CguiState *s = &win->state;
     int hitContentId = -1;
     CguiHitZone zone = Cgui_HitTest(s, (REAL)px, (REAL)py, &hitContentId);
 
     bool newCloseHovered = (zone == CGUI_HIT_CLOSE);
+    bool newPrevHovered = (zone == CGUI_HIT_PREV_MONTH);
+    bool newNextHovered = (zone == CGUI_HIT_NEXT_MONTH);
     bool newPillHovered = (zone == CGUI_HIT_PILL);
+    int newHoveredDay = (zone == CGUI_HIT_DAY_CELL) ? hitContentId : 0;
     int newContentHovered = (zone == CGUI_HIT_CONTENT) ? hitContentId : -1;
 
     bool changed = false;
@@ -36,9 +60,21 @@ static bool updateHoverAtPoint(CguiWindow *win, int px, int py) {
         s->closeHovered = newCloseHovered;
         changed = true;
     }
+    if (newPrevHovered != s->prevHovered) {
+        s->prevHovered = newPrevHovered;
+        changed = true;
+    }
+    if (newNextHovered != s->nextHovered) {
+        s->nextHovered = newNextHovered;
+        changed = true;
+    }
     if (newPillHovered != s->pillHovered) {
         s->pillHovered = newPillHovered;
         startPillHoverAnimation(win);
+        changed = true;
+    }
+    if (newHoveredDay != s->hoveredDay) {
+        s->hoveredDay = newHoveredDay;
         changed = true;
     }
     if (newContentHovered != s->hoveredContentId) {
@@ -46,6 +82,24 @@ static bool updateHoverAtPoint(CguiWindow *win, int px, int py) {
         changed = true;
     }
     return changed;
+}
+
+static void onGlitterTimer(CguiWindow *win) {
+    CguiState *s = &win->state;
+    if (!s->glitterActive) {
+        KillTimer(s->hwnd, TIMER_GLITTER);
+        return;
+    }
+
+    ULONGLONG now = GetTickCount64();
+    ULONGLONG elapsed = (now >= s->glitterStartTickMs) ? (now - s->glitterStartTickMs) : 0;
+    s->glitterElapsedMs = (float)elapsed;
+
+    if (s->glitterElapsedMs >= CGUI_GLITTER_DURATION_MS) {
+        stopGlitterAnimation(win);
+    }
+
+    RenderPopupFrame(&win->surface, s);
 }
 
 static void onHoverTimer(CguiWindow *win) {
@@ -123,9 +177,13 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             GetCursorPos(&pt);
             ScreenToClient(hwnd, &pt);
             CguiHitZone zone = Cgui_HitTest(&win->state, (REAL)pt.x, (REAL)pt.y, NULL);
-            LPCWSTR cursorId = (zone == CGUI_HIT_CLOSE || zone == CGUI_HIT_PILL)
-                ? IDC_HAND
-                : IDC_ARROW;
+            bool isInteractive =
+                zone == CGUI_HIT_CLOSE ||
+                zone == CGUI_HIT_PREV_MONTH ||
+                zone == CGUI_HIT_NEXT_MONTH ||
+                zone == CGUI_HIT_PILL ||
+                zone == CGUI_HIT_DAY_CELL;
+            LPCWSTR cursorId = isInteractive ? IDC_HAND : IDC_ARROW;
             SetCursor(LoadCursorW(NULL, cursorId));
             return TRUE;
         }
@@ -170,9 +228,21 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             s->closeHovered = false;
             changed = true;
         }
+        if (s->prevHovered) {
+            s->prevHovered = false;
+            changed = true;
+        }
+        if (s->nextHovered) {
+            s->nextHovered = false;
+            changed = true;
+        }
         if (s->pillHovered) {
             s->pillHovered = false;
             startPillHoverAnimation(win);
+            changed = true;
+        }
+        if (s->hoveredDay != 0) {
+            s->hoveredDay = 0;
             changed = true;
         }
         if (s->hoveredContentId != -1) {
@@ -197,6 +267,14 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             s->closePressed = true;
             SetCapture(hwnd);
             RenderPopupFrame(&win->surface, s);
+        } else if (zone == CGUI_HIT_PREV_MONTH) {
+            s->prevPressed = true;
+            SetCapture(hwnd);
+            RenderPopupFrame(&win->surface, s);
+        } else if (zone == CGUI_HIT_NEXT_MONTH) {
+            s->nextPressed = true;
+            SetCapture(hwnd);
+            RenderPopupFrame(&win->surface, s);
         } else if (zone == CGUI_HIT_PILL) {
             s->pillPressed = true;
             SetCapture(hwnd);
@@ -209,6 +287,10 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             s->dragStartWindow.y = wr.top;
             s->dragging = true;
             SetCapture(hwnd);
+        } else if (zone == CGUI_HIT_DAY_CELL) {
+            s->pressedDay = cid;
+            SetCapture(hwnd);
+            RenderPopupFrame(&win->surface, s);
         } else if (zone == CGUI_HIT_CONTENT) {
             s->pressedContentId = cid;
             SetCapture(hwnd);
@@ -242,15 +324,63 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             return 0;
         }
 
+        if (s->prevPressed) {
+            bool inside = Cgui_HitTestPrevButton((REAL)px, (REAL)py);
+            s->prevPressed = false;
+            ReleaseCapture();
+            if (inside) {
+                stopGlitterAnimation(win);
+                CguiCalendar_StepMonth(s, -1);
+            }
+            updateHoverAtPoint(win, px, py);
+            RenderPopupFrame(&win->surface, s);
+            return 0;
+        }
+
+        if (s->nextPressed) {
+            bool inside = Cgui_HitTestNextButton((REAL)px, (REAL)py);
+            s->nextPressed = false;
+            ReleaseCapture();
+            if (inside) {
+                stopGlitterAnimation(win);
+                CguiCalendar_StepMonth(s, 1);
+            }
+            updateHoverAtPoint(win, px, py);
+            RenderPopupFrame(&win->surface, s);
+            return 0;
+        }
+
         if (s->pillPressed) {
             bool inside = Cgui_HitTestPillButton((REAL)px, (REAL)py, true);
             s->pillPressed = false;
             ReleaseCapture();
+            if (inside) {
+                CguiCalendar_JumpToToday(s);
+                triggerGlitterBurst(win);
+                if (s->onPillClick) {
+                    s->onPillClick(s);
+                }
+            }
             updateHoverAtPoint(win, px, py);
             RenderPopupFrame(&win->surface, s);
-            if (inside && s->onPillClick) {
-                s->onPillClick(s);
+            return 0;
+        }
+
+        if (s->pressedDay > 0) {
+            int releasedDay = CguiCalendar_HitTestDay(s, (REAL)px, (REAL)py);
+            int pressedDay = s->pressedDay;
+            s->pressedDay = 0;
+            ReleaseCapture();
+            if (releasedDay == pressedDay && releasedDay > 0) {
+                s->selectedYear = s->viewYear;
+                s->selectedMonth = s->viewMonth;
+                s->selectedDay = releasedDay;
+                s->todayFocused = (s->viewYear == s->todayYear &&
+                                   s->viewMonth == s->todayMonth &&
+                                   releasedDay == s->todayDay);
             }
+            updateHoverAtPoint(win, px, py);
+            RenderPopupFrame(&win->surface, s);
             return 0;
         }
 
@@ -267,10 +397,14 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     case WM_CAPTURECHANGED: {
         if (!win) break;
         CguiState *s = &win->state;
-        bool needRender = s->closePressed || s->pillPressed || (s->pressedContentId >= 0);
+        bool needRender = s->closePressed || s->prevPressed || s->nextPressed ||
+            s->pillPressed || (s->pressedDay > 0) || (s->pressedContentId >= 0);
         s->dragging = false;
         s->closePressed = false;
+        s->prevPressed = false;
+        s->nextPressed = false;
         s->pillPressed = false;
+        s->pressedDay = 0;
         s->pressedContentId = -1;
         if (needRender) {
             RenderPopupFrame(&win->surface, s);
@@ -279,8 +413,13 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     }
 
     case WM_TIMER: {
-        if (win && wParam == TIMER_PILL_HOVER) {
+        if (!win) break;
+        if (wParam == TIMER_PILL_HOVER) {
             onHoverTimer(win);
+            return 0;
+        }
+        if (wParam == TIMER_GLITTER) {
+            onGlitterTimer(win);
             return 0;
         }
         break;
@@ -296,7 +435,12 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
 
     case WM_DESTROY: {
         KillTimer(hwnd, TIMER_PILL_HOVER);
+        KillTimer(hwnd, TIMER_GLITTER);
         if (win) {
+            if (win->state.logoBitmap) {
+                GdipDisposeImage((GpImage *)win->state.logoBitmap);
+                win->state.logoBitmap = NULL;
+            }
             RenderSurface_Destroy(&win->surface);
             if (win->iconBig) {
                 DestroyIcon(win->iconBig);
@@ -338,6 +482,9 @@ bool CguiWindow_Create(
     win->state.hitTestContent = hitTestContent;
     win->state.onPillClick = onPillClick;
     win->state.userData = userData;
+    win->state.glitterSeed = (unsigned int)GetTickCount64();
+    CguiCalendar_InitToday(&win->state);
+    win->state.logoBitmap = Cgui_LoadPngResourceBitmap(hInstance, IDR_LOGO_PNG);
 
     if (pillLabel && pillLabel[0] != L'\0') {
         size_t cap = sizeof(win->state.pillLabel) / sizeof(win->state.pillLabel[0]);

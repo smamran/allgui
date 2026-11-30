@@ -29,6 +29,28 @@ internal static class CalendarPopupTheme
     public static readonly RectangleF BodyRect = new(PadLeft, PadTop + HeaderHeight, CardWidth, BodyHeight);
     public static readonly RectangleF ContentRect = new(56f, 140f, 380f, 385f);
 
+    // Header navigation & title band (cleanly below rings y<=77 and clear of close button x>=414)
+    public const float HeaderNavButtonSize = 28f;
+    public static readonly RectangleF PrevMonthButtonRect = new(52f, 87f, HeaderNavButtonSize, HeaderNavButtonSize);
+    public static readonly RectangleF MonthTitleRect = new(82f, 84f, 142f, 34f);
+    public static readonly RectangleF NextMonthButtonRect = new(226f, 87f, HeaderNavButtonSize, HeaderNavButtonSize);
+    public static readonly RectangleF YearTitleRect = new(308f, 83f, 96f, 36f);
+
+    // Watermark logo placement inside dark body
+    public const float WatermarkCenterX = 246f;
+    public const float WatermarkCenterY = 335f;
+    public const float WatermarkSize = 180f;
+    public const float WatermarkOpacity = 0.12f;
+
+    // Calendar grid geometry inside ContentRect (x = 56..436, y = 140..518, clear of Today pill at y = 543)
+    public const int GridColumns = 7;
+    public const int GridRows = 6;
+    public static readonly RectangleF WeekdayHeaderRect = new(56f, 142f, 380f, 26f);
+    public const float GridDividerY = 173f;
+    public static readonly RectangleF DayGridRect = new(56f, 180f, 380f, 336f);
+    public const float DayCellPillSize = 40f;
+    public const float DayCellPillRadius = 12f;
+
     // Card outer shadow
     public const int CardShadowLayers = 18;
     public const double CardShadowMaxSpread = 24.0;
@@ -102,6 +124,40 @@ internal static class CalendarPopupTheme
     public static readonly Color CloseIconHover = Color.FromArgb(235, 255, 255, 255);
     public static readonly Color CloseIconPressed = Color.FromArgb(245, 255, 255, 255);
 
+    // Header month/year typography & nav buttons
+    public static readonly Color HeaderTitleColor = Color.FromArgb(255, 255, 255, 255);
+    public static readonly Color HeaderTitleShadowColor = Color.FromArgb(90, 0, 0, 0);
+    public static readonly Color NavHoverFill = Color.FromArgb(52, 0, 0, 0);
+    public static readonly Color NavHoverBorder = Color.FromArgb(42, 255, 255, 255);
+    public static readonly Color NavPressedFill = Color.FromArgb(90, 0, 0, 0);
+    public static readonly Color NavIconNormal = Color.FromArgb(215, 255, 255, 255);
+    public static readonly Color NavIconHover = Color.FromArgb(255, 255, 255, 255);
+    public static readonly Color NavIconPressed = Color.FromArgb(255, 255, 240, 200);
+
+    // Calendar grid & cell states
+    public static readonly string[] WeekdayNames = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+    public static readonly Color SundayColor = Color.FromArgb(0xF8, 0x71, 0x71);
+    public static readonly Color WeekdayMutedColor = Color.FromArgb(0x98, 0xA0, 0xB3);
+    public static readonly Color DayTextColor = Color.FromArgb(0xF1, 0xF4, 0xF9);
+    public static readonly Color GridDividerColor = Color.FromArgb(20, 255, 255, 255);
+
+    public static readonly Color DayHoverFill = Color.FromArgb(22, 255, 255, 255);
+    public static readonly Color DayHoverBorder = Color.FromArgb(38, 255, 255, 255);
+    public static readonly Color DaySelectedFill = Color.FromArgb(26, 255, 255, 255);
+    public static readonly Color DaySelectedBorder = Color.FromArgb(95, 241, 244, 249);
+
+    // Today highlight & focus ring (#FFC107 / #FFE24D / #FFF8DC)
+    public static readonly Color TodayAmber = Color.FromArgb(0xFF, 0xC1, 0x07);
+    public static readonly Color TodayBrightGold = Color.FromArgb(0xFF, 0xE2, 0x4D);
+    public static readonly Color TodayCornsilk = Color.FromArgb(0xFF, 0xF8, 0xDC);
+    public static readonly Color TodaySubtleFill = Color.FromArgb(28, 0xFF, 0xC1, 0x07);
+    public static readonly Color TodaySubtleBorder = Color.FromArgb(185, 0xFF, 0xC1, 0x07);
+    public static readonly Color TodayFocusedFill = Color.FromArgb(48, 0xFF, 0xC1, 0x07);
+    public static readonly Color TodayFocusedBorder = Color.FromArgb(245, 0xFF, 0xC1, 0x07);
+
+    // Today golden glitter burst
+    public const float GlitterDurationMs = 1800f;
+
     // Bottom overlapping pill button
     public const float PillWidth = 188f;
     public const float PillHeight = 46f;
@@ -133,6 +189,27 @@ internal static class CalendarPopupTheme
     {
         float span = CardWidth - 2f * RingHorizontalInset;
         return CardRect.Left + RingHorizontalInset + index * (span / (RingCount - 1));
+    }
+
+    public static RectangleF GetDayCellRect(int row, int col)
+    {
+        float cellW = DayGridRect.Width / GridColumns;
+        float cellH = DayGridRect.Height / GridRows;
+        return new RectangleF(
+            DayGridRect.Left + col * cellW,
+            DayGridRect.Top + row * cellH,
+            cellW,
+            cellH);
+    }
+
+    public static RectangleF GetDayCellPillRect(int row, int col)
+    {
+        RectangleF cell = GetDayCellRect(row, col);
+        return new RectangleF(
+            cell.Left + (cell.Width - DayCellPillSize) / 2f,
+            cell.Top + (cell.Height - DayCellPillSize) / 2f,
+            DayCellPillSize,
+            DayCellPillSize);
     }
 
     public static Color LerpColor(Color a, Color b, float t)

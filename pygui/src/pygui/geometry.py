@@ -96,6 +96,65 @@ def pill_rect(layout: PopupLayout, pressed: bool = False) -> RectF:
     return RectF(layout.pill_left, layout.pill_top + dy, layout.pill_width, layout.pill_height)
 
 
+def prev_month_rect(layout: PopupLayout) -> RectF:
+    """Return the '<' previous-month button RectF inside the crimson header."""
+    return RectF(layout.prev_btn_x, layout.nav_btn_y, layout.nav_btn_size, layout.nav_btn_size)
+
+
+def next_month_rect(layout: PopupLayout) -> RectF:
+    """Return the '>' next-month button RectF inside the crimson header."""
+    return RectF(layout.next_btn_x, layout.nav_btn_y, layout.nav_btn_size, layout.nav_btn_size)
+
+
+def month_label_rect(layout: PopupLayout) -> RectF:
+    """Return the uppercase month label RectF inside the crimson header."""
+    return RectF(layout.month_label_x, layout.month_label_y, layout.month_label_width, layout.month_label_height)
+
+
+def year_label_rect(layout: PopupLayout) -> RectF:
+    """Return the 4-digit year label RectF inside the crimson header."""
+    return RectF(layout.year_label_x, layout.year_label_y, layout.year_label_width, layout.year_label_height)
+
+
+def watermark_rect(layout: PopupLayout) -> RectF:
+    """Return the centered logo watermark RectF inside the dark card body."""
+    half = layout.watermark_size * 0.5
+    return RectF(
+        layout.watermark_center_x - half,
+        layout.watermark_center_y - half,
+        layout.watermark_size,
+        layout.watermark_size,
+    )
+
+
+def weekday_cell_rect(col: int, layout: PopupLayout) -> RectF:
+    """Return the RectF for weekday header column col in [0..6]."""
+    col_w = layout.content_width / 7.0
+    return RectF(layout.content_x + col * col_w, layout.weekday_row_y, col_w, layout.weekday_row_height)
+
+
+def day_cell_rect(row: int, col: int, layout: PopupLayout) -> RectF:
+    """Return the RectF for calendar grid cell (row in 0..5, col in 0..6)."""
+    col_w = layout.content_width / 7.0
+    return RectF(
+        layout.content_x + col * col_w,
+        layout.grid_top_y + row * layout.grid_row_height,
+        col_w,
+        layout.grid_row_height,
+    )
+
+
+def day_pill_rect(row: int, col: int, layout: PopupLayout) -> RectF:
+    """Return the centered highlight pill RectF inside grid cell (row, col)."""
+    cell = day_cell_rect(row, col, layout)
+    return RectF(
+        cell.center_x - layout.day_pill_width * 0.5,
+        cell.center_y - layout.day_pill_height * 0.5,
+        layout.day_pill_width,
+        layout.day_pill_height,
+    )
+
+
 def hit_test_rounded_rect(
     px: float,
     py: float,
@@ -144,18 +203,48 @@ def hit_test_pill(px: float, py: float, layout: PopupLayout, pressed: bool = Fal
     return (dx * dx + dy * dy) <= (r * r)
 
 
-def hit_test_close(px: float, py: float, layout: PopupLayout) -> bool:
-    """Exact circular hit-test for the 28x28 top-right close button."""
-    rect = close_rect(layout)
+def _hit_test_circle_in_rect(px: float, py: float, rect: RectF) -> bool:
     r = rect.width * 0.5
     dx = px - rect.center_x
     dy = py - rect.center_y
     return (dx * dx + dy * dy) <= (r * r)
 
 
+def hit_test_close(px: float, py: float, layout: PopupLayout) -> bool:
+    """Exact circular hit-test for the 28x28 top-right close button."""
+    return _hit_test_circle_in_rect(px, py, close_rect(layout))
+
+
+def hit_test_prev_month(px: float, py: float, layout: PopupLayout) -> bool:
+    """Exact circular hit-test for the '<' previous-month header button."""
+    return _hit_test_circle_in_rect(px, py, prev_month_rect(layout))
+
+
+def hit_test_next_month(px: float, py: float, layout: PopupLayout) -> bool:
+    """Exact circular hit-test for the '>' next-month header button."""
+    return _hit_test_circle_in_rect(px, py, next_month_rect(layout))
+
+
+def hit_test_day_cell(px: float, py: float, layout: PopupLayout) -> tuple[int, int] | None:
+    """Return (row, col) if (px, py) lies inside the 6x7 day grid, else None."""
+    grid_bottom = layout.grid_top_y + 6.0 * layout.grid_row_height
+    if not (layout.content_x <= px < layout.content_x + layout.content_width):
+        return None
+    if not (layout.grid_top_y <= py < grid_bottom):
+        return None
+    col_w = layout.content_width / 7.0
+    col = int((px - layout.content_x) // col_w)
+    row = int((py - layout.grid_top_y) // layout.grid_row_height)
+    if 0 <= row < 6 and 0 <= col < 7:
+        return (row, col)
+    return None
+
+
 def hit_test_header_drag(px: float, py: float, layout: PopupLayout) -> bool:
-    """Return True if (px, py) lies inside the red header band excluding the close button."""
+    """Return True if (px, py) lies inside the red header band excluding '<', '>', and 'x' buttons."""
     if hit_test_close(px, py, layout):
+        return False
+    if hit_test_prev_month(px, py, layout) or hit_test_next_month(px, py, layout):
         return False
     h_rect = header_rect(layout)
     r = layout.card_corner_radius

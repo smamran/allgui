@@ -11,6 +11,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <objidl.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,6 +43,7 @@ typedef struct GpFontFamily GpFontFamily;
 typedef struct GpFont GpFont;
 typedef struct GpStringFormat GpStringFormat;
 typedef struct GpFontCollection GpFontCollection;
+typedef struct GpImageAttributes GpImageAttributes;
 
 typedef enum GpStatus {
     GpOk = 0,
@@ -187,6 +189,42 @@ typedef enum GpFlushIntention {
     GpFlushIntentionSync = 1
 } GpFlushIntention;
 
+typedef enum GpInterpolationMode {
+    GpInterpolationModeInvalid = -1,
+    GpInterpolationModeDefault = 0,
+    GpInterpolationModeLowQuality = 1,
+    GpInterpolationModeHighQuality = 2,
+    GpInterpolationModeBilinear = 3,
+    GpInterpolationModeBicubic = 4,
+    GpInterpolationModeNearestNeighbor = 5,
+    GpInterpolationModeHighQualityBilinear = 6,
+    GpInterpolationModeHighQualityBicubic = 7
+} GpInterpolationMode;
+
+typedef enum GpColorAdjustType {
+    GpColorAdjustTypeDefault = 0,
+    GpColorAdjustTypeBitmap = 1,
+    GpColorAdjustTypeBrush = 2,
+    GpColorAdjustTypePen = 3,
+    GpColorAdjustTypeText = 4,
+    GpColorAdjustTypeCount = 5,
+    GpColorAdjustTypeAny = 6
+} GpColorAdjustType;
+
+typedef enum GpColorMatrixFlags {
+    GpColorMatrixFlagsDefault = 0,
+    GpColorMatrixFlagsSkipGrays = 1,
+    GpColorMatrixFlagsAltGray = 2
+} GpColorMatrixFlags;
+
+#define GpStringFormatFlagsNoWrap 0x00001000
+
+typedef struct GpColorMatrix {
+    REAL m[5][5];
+} GpColorMatrix;
+
+typedef BOOL (CALLBACK *GpImageAbort)(VOID *);
+
 typedef struct GpPointF {
     REAL X;
     REAL Y;
@@ -231,8 +269,17 @@ VOID WINAPI GdiplusShutdown(ULONG_PTR token);
 /* Bitmap & Graphics */
 GpStatus WINGDIPAPI GdipCreateBitmapFromScan0(
     INT width, INT height, INT stride, PixelFormat format, BYTE *scan0, GpBitmap **bitmap);
+GpStatus WINGDIPAPI GdipCreateBitmapFromStream(IStream *stream, GpBitmap **bitmap);
 GpStatus WINGDIPAPI GdipBitmapSetResolution(GpBitmap *bitmap, REAL xdpi, REAL ydpi);
 GpStatus WINGDIPAPI GdipDisposeImage(GpImage *image);
+GpStatus WINGDIPAPI GdipGetImageWidth(GpImage *image, UINT *width);
+GpStatus WINGDIPAPI GdipGetImageHeight(GpImage *image, UINT *height);
+
+GpStatus WINGDIPAPI GdipCreateImageAttributes(GpImageAttributes **imageattr);
+GpStatus WINGDIPAPI GdipDisposeImageAttributes(GpImageAttributes *imageattr);
+GpStatus WINGDIPAPI GdipSetImageAttributesColorMatrix(
+    GpImageAttributes *imageattr, GpColorAdjustType type, BOOL enableFlag,
+    GDIPCONST GpColorMatrix *colorMatrix, GDIPCONST GpColorMatrix *grayMatrix, GpColorMatrixFlags flags);
 
 GpStatus WINGDIPAPI GdipGetImageGraphicsContext(GpImage *image, GpGraphics **graphics);
 GpStatus WINGDIPAPI GdipDeleteGraphics(GpGraphics *graphics);
@@ -242,6 +289,7 @@ GpStatus WINGDIPAPI GdipSetSmoothingMode(GpGraphics *graphics, GpSmoothingMode s
 GpStatus WINGDIPAPI GdipSetPixelOffsetMode(GpGraphics *graphics, GpPixelOffsetMode pixelOffsetMode);
 GpStatus WINGDIPAPI GdipSetCompositingMode(GpGraphics *graphics, GpCompositingMode compositingMode);
 GpStatus WINGDIPAPI GdipSetCompositingQuality(GpGraphics *graphics, GpCompositingQuality compositingQuality);
+GpStatus WINGDIPAPI GdipSetInterpolationMode(GpGraphics *graphics, GpInterpolationMode interpolationMode);
 GpStatus WINGDIPAPI GdipSetTextRenderingHint(GpGraphics *graphics, GpTextRenderingHint mode);
 GpStatus WINGDIPAPI GdipSetClipPath(GpGraphics *graphics, GpPath *path, GpCombineMode combineMode);
 GpStatus WINGDIPAPI GdipResetClip(GpGraphics *graphics);
@@ -285,6 +333,12 @@ GpStatus WINGDIPAPI GdipDrawEllipse(GpGraphics *graphics, GpPen *pen, REAL x, RE
 GpStatus WINGDIPAPI GdipDrawPath(GpGraphics *graphics, GpPen *pen, GpPath *path);
 GpStatus WINGDIPAPI GdipFillEllipse(GpGraphics *graphics, GpBrush *brush, REAL x, REAL y, REAL width, REAL height);
 GpStatus WINGDIPAPI GdipFillPath(GpGraphics *graphics, GpBrush *brush, GpPath *path);
+GpStatus WINGDIPAPI GdipDrawImageRectRect(
+    GpGraphics *graphics, GpImage *image,
+    REAL dstx, REAL dsty, REAL dstwidth, REAL dstheight,
+    REAL srcx, REAL srcy, REAL srcwidth, REAL srcheight,
+    GpUnit srcUnit, GDIPCONST GpImageAttributes *imageAttributes,
+    GpImageAbort callback, VOID *callbackData);
 
 /* Fonts & Text */
 GpStatus WINGDIPAPI GdipCreateFontFamilyFromName(
@@ -298,6 +352,7 @@ GpStatus WINGDIPAPI GdipDeleteStringFormat(GpStringFormat *format);
 GpStatus WINGDIPAPI GdipSetStringFormatAlign(GpStringFormat *format, GpStringAlignment align);
 GpStatus WINGDIPAPI GdipSetStringFormatLineAlign(GpStringFormat *format, GpStringAlignment align);
 GpStatus WINGDIPAPI GdipSetStringFormatHotkeyPrefix(GpStringFormat *format, INT hotkeyPrefix);
+GpStatus WINGDIPAPI GdipSetStringFormatFlags(GpStringFormat *format, INT flags);
 GpStatus WINGDIPAPI GdipDrawString(
     GpGraphics *graphics, GDIPCONST WCHAR *string, INT length,
     GDIPCONST GpFont *font, GDIPCONST GpRectF *layoutRect,

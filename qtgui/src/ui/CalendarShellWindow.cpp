@@ -1,4 +1,5 @@
 #include "ui/CalendarShellWindow.h"
+#include "ui/CalendarGridWidget.h"
 #include "ui/CalendarHeader.h"
 #include "ui/CalendarShellTheme.h"
 #include "ui/PillActionButton.h"
@@ -14,20 +15,35 @@ CalendarShellWindow::CalendarShellWindow(QWidget* parent)
     , m_header(new CalendarHeader(this))
     , m_contentContainer(new QWidget(this))
     , m_contentLayout(new QVBoxLayout(m_contentContainer))
-    , m_actionButton(new PillActionButton(tr("Done"), this)) {
+    , m_calendarGrid(new CalendarGridWidget(m_contentContainer))
+    , m_actionButton(new PillActionButton(tr("Today"), this))
+    , m_watermarkPixmap(QStringLiteral(":/assets/qtgui_logo.png")) {
     // Frameless, transparent top-level window
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setAttribute(Qt::WA_NoSystemBackground, true);
     setWindowTitle(tr("Calendar"));
 
-    // Clean empty content canvas ready for user widgets
+    // Content canvas hosting the interactive monthly calendar grid
     m_contentContainer->setAttribute(Qt::WA_TranslucentBackground, true);
     m_contentLayout->setContentsMargins(0, 0, 0, 0);
     m_contentLayout->setSpacing(0);
+    m_contentLayout->addWidget(m_calendarGrid);
+
+    m_header->setMonthYear(m_calendarGrid->year(), m_calendarGrid->month());
 
     connect(m_header, &CalendarHeader::closeRequested, this, &QWidget::close);
-    connect(m_actionButton, &QAbstractButton::clicked, this, &CalendarShellWindow::actionClicked);
+    connect(m_header, &CalendarHeader::previousMonthRequested,
+            m_calendarGrid, &CalendarGridWidget::previousMonth);
+    connect(m_header, &CalendarHeader::nextMonthRequested,
+            m_calendarGrid, &CalendarGridWidget::nextMonth);
+    connect(m_calendarGrid, &CalendarGridWidget::monthYearChanged,
+            m_header, &CalendarHeader::setMonthYear);
+
+    connect(m_actionButton, &QAbstractButton::clicked,
+            m_calendarGrid, &CalendarGridWidget::jumpToToday);
+    connect(m_actionButton, &QAbstractButton::clicked,
+            this, &CalendarShellWindow::actionClicked);
 
     setCardSize(CalendarShellTheme::DefaultCardSize);
 
@@ -64,6 +80,9 @@ QSize CalendarShellWindow::cardSize() const {
 void CalendarShellWindow::setContentWidget(QWidget* widget) {
     while (QLayoutItem* item = m_contentLayout->takeAt(0)) {
         if (QWidget* existing = item->widget()) {
+            if (existing == m_calendarGrid) {
+                m_calendarGrid = nullptr;
+            }
             existing->deleteLater();
         }
         delete item;
@@ -149,6 +168,28 @@ void CalendarShellWindow::paintCardDropShadow(QPainter& painter, const QRectF& c
     painter.restore();
 }
 
+void CalendarShellWindow::paintWatermark(QPainter& painter, const QRectF& card) const {
+    if (m_watermarkPixmap.isNull()) {
+        return;
+    }
+
+    const QSizeF targetBox(CalendarShellTheme::WatermarkSize);
+    const QSizeF imgSize(m_watermarkPixmap.size());
+    const qreal scale = qMin(targetBox.width() / imgSize.width(),
+                             targetBox.height() / imgSize.height());
+    const qreal drawW = imgSize.width() * scale;
+    const qreal drawH = imgSize.height() * scale;
+
+    const QPointF center(card.center().x(), card.top() + CalendarShellTheme::WatermarkCenterYInCard);
+    const QRectF targetRect(center.x() - drawW * 0.5, center.y() - drawH * 0.5, drawW, drawH);
+
+    painter.save();
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    painter.setOpacity(CalendarShellTheme::WatermarkOpacity);
+    painter.drawPixmap(targetRect, m_watermarkPixmap, QRectF(m_watermarkPixmap.rect()));
+    painter.restore();
+}
+
 void CalendarShellWindow::paintDarkBody(QPainter& painter, const QRectF& card) const {
     const qreal r = CalendarShellTheme::CardCornerRadius;
     const qreal bodyTop = card.top() + CalendarShellTheme::HeaderHeight;
@@ -168,9 +209,12 @@ void CalendarShellWindow::paintDarkBody(QPainter& painter, const QRectF& card) c
     bodyGrad.setColorAt(1.0, CalendarShellTheme::BodyBottomColor);
     painter.fillPath(bodyPath, bodyGrad);
 
-    // Subtle top seam highlight right below the red header
+    // Clipped inner details: faded logo watermark, top seam highlight, and inner stroke
     painter.save();
     painter.setClipPath(bodyPath);
+
+    paintWatermark(painter, card);
+
     painter.setPen(QPen(CalendarShellTheme::BodyTopSeamHighlight, 1.0));
     painter.drawLine(QPointF(card.left(), bodyTop + 0.5), QPointF(card.right(), bodyTop + 0.5));
 

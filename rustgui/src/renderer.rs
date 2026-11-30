@@ -1,29 +1,38 @@
 //! CPU anti-aliased 2D rendering using `tiny-skia` into a premultiplied RGBA `Pixmap`.
 
+use std::sync::OnceLock;
+
 use tiny_skia::{
-    Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Mask, Paint, Path,
-    PathBuilder, Pixmap, Point as SkPoint, RadialGradient, SpreadMode, Stroke, Transform,
+    BlendMode, Color, FillRule, FilterQuality, GradientStop, LineCap, LineJoin, LinearGradient,
+    Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, Point as SkPoint, RadialGradient,
+    SpreadMode, Stroke, Transform,
 };
 
+use crate::calendar::{month_name_upper, LocalDate, WEEKDAY_LABELS};
 use crate::geometry::{
-    active_pill_rect, ring_centers_x, Rect, UiState, BODY_RECT, CARD_CORNER_RADIUS, CARD_RECT,
-    CLOSE_BUTTON_CENTER, CLOSE_BUTTON_RADIUS, CLOSE_BUTTON_RECT, CONTENT_RECT, GROMMET_RADIUS,
-    GROMMET_RIM_RADIUS, HEADER_RECT, PILL_RADIUS, RING_PENETRATE, RING_PROTRUDE_TOP, RING_WIDTH,
+    active_pill_rect, day_pill_rect, ring_centers_x, weekday_col_rect, Rect, UiState, BODY_RECT,
+    CALENDAR_COLS, CALENDAR_ROWS, CARD_CORNER_RADIUS, CARD_RECT, CLOSE_BUTTON_CENTER,
+    CLOSE_BUTTON_RADIUS, CLOSE_BUTTON_RECT, CONTENT_RECT, DAY_PILL_RADIUS, GLITTER_DURATION_SECS,
+    GRID_DIVIDER_Y, GROMMET_RADIUS, GROMMET_RIM_RADIUS, HEADER_RECT, MONTH_LABEL_RECT,
+    NAV_BUTTON_CORNER_RADIUS, NEXT_MONTH_RECT, PILL_RADIUS, PREV_MONTH_RECT, RING_PENETRATE,
+    RING_PROTRUDE_TOP, RING_WIDTH, WATERMARK_RECT, YEAR_LABEL_RECT,
 };
-use crate::text::{TextRenderer, PILL_FONT_SIZE_PX};
+use crate::text::{FontWeight, TextAlign, TextRenderer, PILL_FONT_SIZE_PX};
 
 /// Cubic Bezier approximation constant for a 90-degree circular arc.
 const KAPPA: f32 = 0.552_284_75;
 
-/// Modular hook to render custom content inside the middle dark body (`x=56, y=140, w=380, h=385`).
-/// Left clean and empty by default so calendar grids, dates, or interactive cells can be plugged in later.
-pub fn paint_content(
-    _pixmap: &mut Pixmap,
-    _content_rect: Rect,
-    _state: &UiState,
-    _transform: Transform,
-) {
-    // Intentionally empty by default; ready for custom content rendering.
+/// Embedded project logo PNG bytes for standalone watermark rendering.
+const LOGO_PNG_BYTES: &[u8] = include_bytes!("../assets/rustgui.png");
+
+/// Watermark opacity (~12%, within the 10%-14% target range).
+const WATERMARK_OPACITY: f32 = 0.12;
+
+fn decoded_logo_pixmap() -> Option<&'static Pixmap> {
+    static LOGO_CACHE: OnceLock<Option<Pixmap>> = OnceLock::new();
+    LOGO_CACHE
+        .get_or_init(|| Pixmap::decode_png(LOGO_PNG_BYTES).ok())
+        .as_ref()
 }
 
 /// Renders the entire popup window into `pixmap` (premultiplied RGBA) at `scale_factor`.
@@ -40,8 +49,8 @@ pub fn render_popup(
     // 1. Card Outer Drop Shadow
     draw_card_shadow(pixmap, transform);
 
-    // 2. Main Dark Body + Modular Content Hook
-    draw_main_body(pixmap, state, transform);
+    // 2. Main Dark Body + Watermark + Calendar Grid
+    draw_main_body(pixmap, state, text, transform, scale_factor);
 
     // 3. Top Red Gradient Header
     draw_red_header(pixmap, transform);
@@ -49,7 +58,8 @@ pub fn render_popup(
     // 4. Four Metallic Binding Rings & Grommets
     draw_binding_rings(pixmap, transform);
 
-    // 5. Subtle Top-Right Close ("X") Button
+    // 5. Header Month Navigation & Year + Top-Right Close ("X") Button
+    draw_header_controls(pixmap, state, text, transform, scale_factor);
     draw_close_button(pixmap, state, transform);
 
     // 6. Bottom Overlapping Yellow Pill Button
@@ -84,9 +94,16 @@ fn draw_card_shadow(pixmap: &mut Pixmap, transform: Transform) {
     }
 }
 
-fn draw_main_body(pixmap: &mut Pixmap, state: &UiState, transform: Transform) {
+fn draw_main_body(
+    pixmap: &mut Pixmap,
+    state: &UiState,
+    text: &TextRenderer,
+    transform: Transform,
+    scale_factor: f32,
+) {
     // Square top corners (y = 124), rounded bottom corners (radius = 22.0).
-    if let Some(body_path) = build_bottom_rounded_rect_path(BODY_RECT, CARD_CORNER_RADIUS) {
+    let body_path = build_bottom_rounded_rect_path(BODY_RECT, CARD_CORNER_RADIUS);
+    if let Some(ref path) = body_path {
         let gradient = LinearGradient::new(
             SkPoint::from_xy(BODY_RECT.x, BODY_RECT.y),
             SkPoint::from_xy(BODY_RECT.x, BODY_RECT.bottom()),
@@ -103,7 +120,7 @@ fn draw_main_body(pixmap: &mut Pixmap, state: &UiState, transform: Transform) {
                 anti_alias: true,
                 ..Paint::default()
             };
-            pixmap.fill_path(&body_path, &paint, FillRule::Winding, transform, None);
+            pixmap.fill_path(path, &paint, FillRule::Winding, transform, None);
         }
     }
 
@@ -159,8 +176,476 @@ fn draw_main_body(pixmap: &mut Pixmap, state: &UiState, transform: Transform) {
         pixmap.stroke_path(&border_path, &paint, &stroke, transform, None);
     }
 
-    // Clean modular middle content area hook.
-    paint_content(pixmap, CONTENT_RECT, state, transform);
+    // Faded project logo watermark behind calendar content.
+    let body_clip = body_path.as_ref().and_then(|bp| {
+        let mut mask = Mask::new(pixmap.width(), pixmap.height())?;
+        mask.fill_path(bp, FillRule::Winding, true, transform);
+        Some(mask)
+    });
+    draw_watermark(pixmap, scale_factor, body_clip.as_ref());
+
+    // Calendar grid & Today glitter inside CONTENT_RECT.
+    paint_content(
+        pixmap,
+        CONTENT_RECT,
+        state,
+        text,
+        transform,
+        scale_factor,
+        body_clip.as_ref(),
+    );
+}
+
+fn draw_watermark(pixmap: &mut Pixmap, scale_factor: f32, clip: Option<&Mask>) {
+    let Some(logo) = decoded_logo_pixmap() else {
+        return;
+    };
+    let sx = (WATERMARK_RECT.w * scale_factor) / logo.width() as f32;
+    let sy = (WATERMARK_RECT.h * scale_factor) / logo.height() as f32;
+    let tx = WATERMARK_RECT.x * scale_factor;
+    let ty = WATERMARK_RECT.y * scale_factor;
+    let img_transform = Transform::from_row(sx, 0.0, 0.0, sy, tx, ty);
+
+    let paint = PixmapPaint {
+        opacity: WATERMARK_OPACITY,
+        blend_mode: BlendMode::SourceOver,
+        quality: FilterQuality::Bilinear,
+    };
+    pixmap.draw_pixmap(0, 0, logo.as_ref(), &paint, img_transform, clip);
+}
+
+/// Renders the weekday header, 6x7 monthly calendar grid, selection/today focus, and golden glitter.
+pub fn paint_content(
+    pixmap: &mut Pixmap,
+    _content_rect: Rect,
+    state: &UiState,
+    text: &TextRenderer,
+    transform: Transform,
+    scale_factor: f32,
+    body_clip: Option<&Mask>,
+) {
+    // 1. Weekday header row (SUN..SAT)
+    for (col, label) in WEEKDAY_LABELS.iter().enumerate() {
+        let col_rect = weekday_col_rect(col);
+        let color = if col == 0 {
+            Color::from_rgba8(0xF8, 0x71, 0x71, 255)
+        } else {
+            Color::from_rgba8(0x98, 0xA0, 0xB3, 255)
+        };
+        text.draw_text(
+            pixmap,
+            col_rect,
+            label,
+            11.5,
+            FontWeight::Bold,
+            TextAlign::Center,
+            color,
+            scale_factor,
+        );
+    }
+
+    // Subtle divider under weekday header
+    let mut div_pb = PathBuilder::new();
+    div_pb.move_to(CONTENT_RECT.x + 8.0, GRID_DIVIDER_Y);
+    div_pb.line_to(CONTENT_RECT.right() - 8.0, GRID_DIVIDER_Y);
+    if let Some(div_path) = div_pb.finish() {
+        let mut paint = Paint::default();
+        paint.anti_alias = true;
+        paint.set_color_rgba8(255, 255, 255, 18);
+        let stroke = Stroke {
+            width: 1.0,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&div_path, &paint, &stroke, transform, None);
+    }
+
+    // 2. Day Grid (6 rows x 7 cols)
+    let grid = state.month_grid();
+    let viewing_today_month =
+        state.displayed_year == state.today.year && state.displayed_month == state.today.month;
+    let glitter_fade = glitter_envelope(state);
+    let mut today_pill_center: Option<SkPoint> = None;
+
+    for row in 0..CALENDAR_ROWS {
+        for col in 0..CALENDAR_COLS {
+            let Some(day) = grid[row * CALENDAR_COLS + col] else {
+                continue;
+            };
+            let pill_rect = day_pill_rect(row, col);
+            let is_today = viewing_today_month && day == state.today.day;
+            let is_selected = state.selected_date
+                == Some(LocalDate::new(
+                    state.displayed_year,
+                    state.displayed_month,
+                    day,
+                ));
+            let is_hovered = state.hovered_day == Some(day);
+            let is_sunday = col == 0;
+
+            if is_today {
+                today_pill_center = Some(SkPoint::from_xy(pill_rect.center_x(), pill_rect.center_y()));
+            }
+
+            // Soft pulsing amber glow behind today's cell during glitter burst.
+            if is_today && glitter_fade > 0.0 {
+                draw_today_glitter_glow(
+                    pixmap,
+                    pill_rect,
+                    state.glitter_elapsed,
+                    glitter_fade,
+                    transform,
+                    body_clip,
+                );
+            }
+
+            // Cell highlight / focus ring
+            draw_day_cell_chrome(
+                pixmap,
+                pill_rect,
+                is_today,
+                is_selected,
+                is_hovered,
+                transform,
+            );
+
+            // Subtle golden shimmer sweep clipped inside today's pill during burst.
+            if is_today && glitter_fade > 0.0 {
+                draw_today_shimmer_sweep(
+                    pixmap,
+                    pill_rect,
+                    state.glitter_elapsed,
+                    glitter_fade,
+                    transform,
+                );
+            }
+
+            // Day number text
+            let text_color = if is_today && is_selected {
+                Color::from_rgba8(0xFF, 0xF8, 0xDC, 255)
+            } else if is_today {
+                Color::from_rgba8(0xFF, 0xE2, 0x4D, 255)
+            } else if is_sunday {
+                Color::from_rgba8(0xF8, 0x71, 0x71, 255)
+            } else {
+                Color::from_rgba8(0xF1, 0xF4, 0xF9, 255)
+            };
+            let weight = if is_today || is_selected {
+                FontWeight::Bold
+            } else {
+                FontWeight::SemiBold
+            };
+            let label = day.to_string();
+            text.draw_text(
+                pixmap,
+                pill_rect,
+                &label,
+                15.5,
+                weight,
+                TextAlign::Center,
+                text_color,
+                scale_factor,
+            );
+        }
+    }
+
+    // 3. Twinkling 4-point star sparkles above today's cell, clipped to body.
+    if glitter_fade > 0.0 {
+        if let Some(center) = today_pill_center {
+            draw_glitter_sparkles(
+                pixmap,
+                center,
+                state.glitter_elapsed,
+                glitter_fade,
+                transform,
+                body_clip,
+            );
+        }
+    }
+}
+
+fn draw_day_cell_chrome(
+    pixmap: &mut Pixmap,
+    pill_rect: Rect,
+    is_today: bool,
+    is_selected: bool,
+    is_hovered: bool,
+    transform: Transform,
+) {
+    let Some(pill_path) = build_rounded_rect_path(pill_rect, DAY_PILL_RADIUS) else {
+        return;
+    };
+
+    if is_today && is_selected {
+        let mut fill = Paint::default();
+        fill.anti_alias = true;
+        fill.set_color_rgba8(0xFF, 0xC1, 0x07, if is_hovered { 66 } else { 52 });
+        pixmap.fill_path(&pill_path, &fill, FillRule::Winding, transform, None);
+
+        let mut border = Paint::default();
+        border.anti_alias = true;
+        border.set_color_rgba8(0xFF, 0xC1, 0x07, 255);
+        let stroke = Stroke {
+            width: 2.0,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&pill_path, &border, &stroke, transform, None);
+
+        let inner = pill_rect.expand_edges(1.5, 1.5, -1.5, -1.5);
+        if let Some(inner_path) = build_rounded_rect_path(inner, DAY_PILL_RADIUS - 1.5) {
+            let mut rim = Paint::default();
+            rim.anti_alias = true;
+            rim.set_color_rgba8(0xFF, 0xF8, 0xDC, 70);
+            let rim_stroke = Stroke {
+                width: 1.0,
+                ..Stroke::default()
+            };
+            pixmap.stroke_path(&inner_path, &rim, &rim_stroke, transform, None);
+        }
+    } else if is_today {
+        let mut fill = Paint::default();
+        fill.anti_alias = true;
+        fill.set_color_rgba8(0xFF, 0xC1, 0x07, if is_hovered { 38 } else { 24 });
+        pixmap.fill_path(&pill_path, &fill, FillRule::Winding, transform, None);
+
+        let mut border = Paint::default();
+        border.anti_alias = true;
+        border.set_color_rgba8(0xFF, 0xC1, 0x07, 215);
+        let stroke = Stroke {
+            width: 1.5,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&pill_path, &border, &stroke, transform, None);
+    } else if is_selected {
+        let mut fill = Paint::default();
+        fill.anti_alias = true;
+        fill.set_color_rgba8(255, 255, 255, if is_hovered { 36 } else { 26 });
+        pixmap.fill_path(&pill_path, &fill, FillRule::Winding, transform, None);
+
+        let mut border = Paint::default();
+        border.anti_alias = true;
+        border.set_color_rgba8(255, 255, 255, 145);
+        let stroke = Stroke {
+            width: 1.5,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&pill_path, &border, &stroke, transform, None);
+    } else if is_hovered {
+        let mut fill = Paint::default();
+        fill.anti_alias = true;
+        fill.set_color_rgba8(255, 255, 255, 16);
+        pixmap.fill_path(&pill_path, &fill, FillRule::Winding, transform, None);
+
+        let mut border = Paint::default();
+        border.anti_alias = true;
+        border.set_color_rgba8(255, 255, 255, 34);
+        let stroke = Stroke {
+            width: 1.0,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&pill_path, &border, &stroke, transform, None);
+    }
+}
+
+/// Smooth `[0.0, 1.0]` envelope for the ~1.8s glitter burst (fast attack, smooth fade-out to 0).
+fn glitter_envelope(state: &UiState) -> f32 {
+    if !state.glitter_active {
+        return 0.0;
+    }
+    let norm = (state.glitter_elapsed / GLITTER_DURATION_SECS).clamp(0.0, 1.0);
+    if norm >= 1.0 {
+        return 0.0;
+    }
+    let attack = (norm / 0.07).min(1.0);
+    let decay = (1.0 - ((norm - 0.07).max(0.0) / 0.93)).powf(1.55);
+    (attack * decay).clamp(0.0, 1.0)
+}
+
+fn draw_today_glitter_glow(
+    pixmap: &mut Pixmap,
+    pill_rect: Rect,
+    elapsed: f32,
+    fade: f32,
+    transform: Transform,
+    body_clip: Option<&Mask>,
+) {
+    let cx = pill_rect.center_x();
+    let cy = pill_rect.center_y();
+    let pulse = 0.86 + 0.14 * (elapsed * 9.5).sin();
+    let norm = (elapsed / GLITTER_DURATION_SECS).clamp(0.0, 1.0);
+    let radius = 34.0 + 14.0 * norm;
+    let intensity = fade * pulse;
+
+    let Some(glow_circle) = PathBuilder::from_circle(cx, cy, radius) else {
+        return;
+    };
+    let center = SkPoint::from_xy(cx, cy);
+    let a_core = (115.0 * intensity).round().clamp(0.0, 255.0) as u8;
+    let a_mid = (75.0 * intensity).round().clamp(0.0, 255.0) as u8;
+    let a_outer = (28.0 * intensity).round().clamp(0.0, 255.0) as u8;
+
+    if let Some(shader) = RadialGradient::new(
+        center,
+        center,
+        radius,
+        vec![
+            GradientStop::new(0.00, Color::from_rgba8(0xFF, 0xF8, 0xDC, a_core)),
+            GradientStop::new(0.38, Color::from_rgba8(0xFF, 0xE2, 0x4D, a_mid)),
+            GradientStop::new(0.72, Color::from_rgba8(0xFF, 0xC1, 0x07, a_outer)),
+            GradientStop::new(1.00, Color::from_rgba8(0xFF, 0xC1, 0x07, 0)),
+        ],
+        SpreadMode::Pad,
+        Transform::identity(),
+    ) {
+        let paint = Paint {
+            shader,
+            anti_alias: true,
+            ..Paint::default()
+        };
+        pixmap.fill_path(&glow_circle, &paint, FillRule::Winding, transform, body_clip);
+    }
+}
+
+fn draw_today_shimmer_sweep(
+    pixmap: &mut Pixmap,
+    pill_rect: Rect,
+    elapsed: f32,
+    fade: f32,
+    transform: Transform,
+) {
+    // Shimmer travels smoothly across the pill during the first 0.9s.
+    let sweep_t = (elapsed / 0.90).clamp(0.0, 1.0);
+    if sweep_t >= 1.0 {
+        return;
+    }
+    let Some(pill_path) = build_rounded_rect_path(pill_rect, DAY_PILL_RADIUS) else {
+        return;
+    };
+    let mut clip = Mask::new(pixmap.width(), pixmap.height());
+    if let Some(ref mut mask) = clip {
+        mask.fill_path(&pill_path, FillRule::Winding, true, transform);
+    }
+
+    let band_cx = pill_rect.x - 16.0 + (pill_rect.w + 32.0) * sweep_t;
+    let band_half = 14.0;
+    let alpha = (140.0 * fade * (1.0 - sweep_t)).round().clamp(0.0, 255.0) as u8;
+    if alpha == 0 {
+        return;
+    }
+
+    if let Some(shader) = LinearGradient::new(
+        SkPoint::from_xy(band_cx - band_half, pill_rect.y),
+        SkPoint::from_xy(band_cx + band_half, pill_rect.bottom()),
+        vec![
+            GradientStop::new(0.00, Color::from_rgba8(0xFF, 0xE2, 0x4D, 0)),
+            GradientStop::new(0.50, Color::from_rgba8(0xFF, 0xF8, 0xDC, alpha)),
+            GradientStop::new(1.00, Color::from_rgba8(0xFF, 0xC1, 0x07, 0)),
+        ],
+        SpreadMode::Pad,
+        Transform::identity(),
+    ) {
+        let paint = Paint {
+            shader,
+            anti_alias: true,
+            ..Paint::default()
+        };
+        pixmap.fill_path(&pill_path, &paint, FillRule::Winding, transform, clip.as_ref());
+    }
+}
+
+fn draw_glitter_sparkles(
+    pixmap: &mut Pixmap,
+    center: SkPoint,
+    elapsed: f32,
+    fade: f32,
+    transform: Transform,
+    body_clip: Option<&Mask>,
+) {
+    struct SparkleSpec {
+        angle_rad: f32,
+        base_r: f32,
+        drift_r: f32,
+        rise_y: f32,
+        max_size: f32,
+        twinkle_hz: f32,
+        phase: f32,
+        color_kind: u8,
+    }
+
+    // 16 balanced 4-point star sparkles orbiting/radiating around today's cell.
+    const SPARKLES: [SparkleSpec; 16] = [
+        SparkleSpec { angle_rad: 0.25, base_r: 20.0, drift_r: 14.0, rise_y: 6.0, max_size: 6.4, twinkle_hz: 11.0, phase: 0.0, color_kind: 0 },
+        SparkleSpec { angle_rad: 0.85, base_r: 24.0, drift_r: 16.0, rise_y: 8.0, max_size: 5.0, twinkle_hz: 13.5, phase: 1.1, color_kind: 1 },
+        SparkleSpec { angle_rad: 1.45, base_r: 18.0, drift_r: 13.0, rise_y: 5.0, max_size: 7.2, twinkle_hz: 9.5, phase: 2.3, color_kind: 2 },
+        SparkleSpec { angle_rad: 2.05, base_r: 26.0, drift_r: 15.0, rise_y: 7.0, max_size: 4.5, twinkle_hz: 14.0, phase: 0.7, color_kind: 0 },
+        SparkleSpec { angle_rad: 2.60, base_r: 21.0, drift_r: 14.0, rise_y: 9.0, max_size: 6.2, twinkle_hz: 10.5, phase: 3.1, color_kind: 1 },
+        SparkleSpec { angle_rad: 3.20, base_r: 25.0, drift_r: 12.0, rise_y: 6.0, max_size: 5.4, twinkle_hz: 12.0, phase: 1.9, color_kind: 2 },
+        SparkleSpec { angle_rad: 3.85, base_r: 19.0, drift_r: 16.0, rise_y: 10.0, max_size: 6.8, twinkle_hz: 9.8, phase: 4.2, color_kind: 0 },
+        SparkleSpec { angle_rad: 4.40, base_r: 23.0, drift_r: 14.0, rise_y: 8.0, max_size: 4.8, twinkle_hz: 13.0, phase: 2.7, color_kind: 1 },
+        SparkleSpec { angle_rad: 5.05, base_r: 20.0, drift_r: 15.0, rise_y: 7.0, max_size: 6.0, twinkle_hz: 11.4, phase: 5.1, color_kind: 2 },
+        SparkleSpec { angle_rad: 5.70, base_r: 24.0, drift_r: 13.0, rise_y: 9.0, max_size: 5.2, twinkle_hz: 12.6, phase: 0.4, color_kind: 0 },
+        SparkleSpec { angle_rad: 0.55, base_r: 12.0, drift_r: 18.0, rise_y: 4.0, max_size: 3.8, twinkle_hz: 15.0, phase: 3.7, color_kind: 1 },
+        SparkleSpec { angle_rad: 1.75, base_r: 14.0, drift_r: 19.0, rise_y: 6.0, max_size: 4.0, twinkle_hz: 14.5, phase: 1.5, color_kind: 0 },
+        SparkleSpec { angle_rad: 2.95, base_r: 13.0, drift_r: 17.0, rise_y: 5.0, max_size: 3.6, twinkle_hz: 16.0, phase: 4.8, color_kind: 2 },
+        SparkleSpec { angle_rad: 4.10, base_r: 15.0, drift_r: 18.0, rise_y: 8.0, max_size: 4.2, twinkle_hz: 13.8, phase: 2.0, color_kind: 1 },
+        SparkleSpec { angle_rad: 5.35, base_r: 14.0, drift_r: 17.0, rise_y: 7.0, max_size: 3.9, twinkle_hz: 15.5, phase: 5.6, color_kind: 0 },
+        SparkleSpec { angle_rad: 6.00, base_r: 28.0, drift_r: 12.0, rise_y: 10.0, max_size: 5.6, twinkle_hz: 10.2, phase: 2.9, color_kind: 2 },
+    ];
+
+    let norm = (elapsed / GLITTER_DURATION_SECS).clamp(0.0, 1.0);
+    // Ease-out radial expansion so particles burst outward briskly then settle as they fade.
+    let ease_out = 1.0 - (1.0 - norm).powi(3);
+
+    for sp in &SPARKLES {
+        let twinkle = 0.42 + 0.58 * (0.5 + 0.5 * (elapsed * sp.twinkle_hz + sp.phase).sin());
+        let alpha_f = (fade * twinkle).clamp(0.0, 1.0);
+        let alpha = (alpha_f * 245.0).round() as u8;
+        if alpha < 4 {
+            continue;
+        }
+
+        let r = sp.base_r + sp.drift_r * ease_out;
+        let px = center.x + sp.angle_rad.cos() * r;
+        let py = center.y + sp.angle_rad.sin() * (r * 0.88) - sp.rise_y * ease_out;
+        let outer_r = sp.max_size * (0.55 + 0.45 * twinkle);
+        let inner_r = outer_r * 0.24;
+
+        let (cr, cg, cb) = match sp.color_kind {
+            0 => (0xFF, 0xF8, 0xDC), // #FFF8DC
+            1 => (0xFF, 0xE2, 0x4D), // #FFE24D
+            _ => (0xFF, 0xC1, 0x07), // #FFC107
+        };
+
+        if let Some(star_path) = build_four_point_star_path(px, py, outer_r, inner_r) {
+            let mut paint = Paint::default();
+            paint.anti_alias = true;
+            paint.set_color_rgba8(cr, cg, cb, alpha);
+            pixmap.fill_path(&star_path, &paint, FillRule::Winding, transform, body_clip);
+        }
+
+        if outer_r >= 4.5 {
+            if let Some(core) = PathBuilder::from_circle(px, py, outer_r * 0.22) {
+                let mut core_paint = Paint::default();
+                core_paint.anti_alias = true;
+                core_paint.set_color_rgba8(0xFF, 0xF8, 0xDC, alpha);
+                pixmap.fill_path(&core, &core_paint, FillRule::Winding, transform, body_clip);
+            }
+        }
+    }
+}
+
+fn build_four_point_star_path(cx: f32, cy: f32, outer_r: f32, inner_r: f32) -> Option<Path> {
+    let diag = inner_r * std::f32::consts::FRAC_1_SQRT_2;
+    let mut pb = PathBuilder::new();
+    pb.move_to(cx, cy - outer_r);
+    pb.line_to(cx + diag, cy - diag);
+    pb.line_to(cx + outer_r, cy);
+    pb.line_to(cx + diag, cy + diag);
+    pb.line_to(cx, cy + outer_r);
+    pb.line_to(cx - diag, cy + diag);
+    pb.line_to(cx - outer_r, cy);
+    pb.line_to(cx - diag, cy - diag);
+    pb.close();
+    pb.finish()
 }
 
 fn draw_red_header(pixmap: &mut Pixmap, transform: Transform) {
@@ -227,6 +712,147 @@ fn draw_red_header(pixmap: &mut Pixmap, transform: Transform) {
             ..Stroke::default()
         };
         pixmap.stroke_path(&seam_path, &paint, &stroke, transform, None);
+    }
+}
+
+fn draw_header_controls(
+    pixmap: &mut Pixmap,
+    state: &UiState,
+    text: &TextRenderer,
+    transform: Transform,
+    scale_factor: f32,
+) {
+    // Left side: < [MONTH] >
+    draw_nav_chevron_button(
+        pixmap,
+        PREV_MONTH_RECT,
+        true,
+        state.prev_hovered,
+        state.prev_pressed,
+        transform,
+    );
+
+    let month_name = month_name_upper(state.displayed_month);
+    text.draw_text(
+        pixmap,
+        MONTH_LABEL_RECT.offset(0.0, 1.0),
+        month_name,
+        17.5,
+        FontWeight::Bold,
+        TextAlign::Center,
+        Color::from_rgba8(0, 0, 0, 72),
+        scale_factor,
+    );
+    text.draw_text(
+        pixmap,
+        MONTH_LABEL_RECT,
+        month_name,
+        17.5,
+        FontWeight::Bold,
+        TextAlign::Center,
+        Color::WHITE,
+        scale_factor,
+    );
+
+    draw_nav_chevron_button(
+        pixmap,
+        NEXT_MONTH_RECT,
+        false,
+        state.next_hovered,
+        state.next_pressed,
+        transform,
+    );
+
+    // Right side (left of close button, right edge <= 404): Large bold 4-digit year.
+    let year_text = format!("{:04}", state.displayed_year);
+    text.draw_text(
+        pixmap,
+        YEAR_LABEL_RECT.offset(0.0, 1.0),
+        &year_text,
+        21.0,
+        FontWeight::Bold,
+        TextAlign::Right,
+        Color::from_rgba8(0, 0, 0, 72),
+        scale_factor,
+    );
+    text.draw_text(
+        pixmap,
+        YEAR_LABEL_RECT,
+        &year_text,
+        21.0,
+        FontWeight::Bold,
+        TextAlign::Right,
+        Color::WHITE,
+        scale_factor,
+    );
+}
+
+fn draw_nav_chevron_button(
+    pixmap: &mut Pixmap,
+    rect: Rect,
+    is_prev: bool,
+    hovered: bool,
+    pressed: bool,
+    transform: Transform,
+) {
+    if pressed {
+        if let Some(bg) = build_rounded_rect_path(rect, NAV_BUTTON_CORNER_RADIUS) {
+            let mut paint = Paint::default();
+            paint.anti_alias = true;
+            paint.set_color_rgba8(0, 0, 0, 95);
+            pixmap.fill_path(&bg, &paint, FillRule::Winding, transform, None);
+        }
+    } else if hovered {
+        if let Some(bg) = build_rounded_rect_path(rect, NAV_BUTTON_CORNER_RADIUS) {
+            let mut paint = Paint::default();
+            paint.anti_alias = true;
+            paint.set_color_rgba8(0, 0, 0, 50);
+            pixmap.fill_path(&bg, &paint, FillRule::Winding, transform, None);
+        }
+        let border_rect = rect.expand_edges(0.5, 0.5, -0.5, -0.5);
+        if let Some(border) = build_rounded_rect_path(border_rect, NAV_BUTTON_CORNER_RADIUS - 0.5) {
+            let mut paint = Paint::default();
+            paint.anti_alias = true;
+            paint.set_color_rgba8(255, 255, 255, 42);
+            let stroke = Stroke {
+                width: 1.0,
+                ..Stroke::default()
+            };
+            pixmap.stroke_path(&border, &paint, &stroke, transform, None);
+        }
+    }
+
+    let cx = rect.center_x();
+    let cy = rect.center_y() + if pressed { 0.5 } else { 0.0 };
+    let mut pb = PathBuilder::new();
+    if is_prev {
+        pb.move_to(cx + 2.6, cy - 5.2);
+        pb.line_to(cx - 2.8, cy);
+        pb.line_to(cx + 2.6, cy + 5.2);
+    } else {
+        pb.move_to(cx - 2.6, cy - 5.2);
+        pb.line_to(cx + 2.8, cy);
+        pb.line_to(cx - 2.6, cy + 5.2);
+    }
+
+    if let Some(path) = pb.finish() {
+        let alpha = if pressed {
+            255
+        } else if hovered {
+            245
+        } else {
+            215
+        };
+        let mut paint = Paint::default();
+        paint.anti_alias = true;
+        paint.set_color_rgba8(255, 255, 255, alpha);
+        let stroke = Stroke {
+            width: 2.0,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&path, &paint, &stroke, transform, None);
     }
 }
 
@@ -694,9 +1320,26 @@ mod tests {
     }
 
     #[test]
+    fn embedded_logo_decodes_cleanly() {
+        let logo = decoded_logo_pixmap().expect("embedded rustgui.png must decode");
+        assert!(logo.width() >= 64 && logo.height() >= 64);
+    }
+
+    #[test]
+    fn longest_month_fits_header_slot() {
+        let text = TextRenderer::new();
+        let w = text.measure_ink_width("SEPTEMBER", 17.5, FontWeight::Bold);
+        assert!(
+            w <= MONTH_LABEL_RECT.w,
+            "SEPTEMBER width {w} must fit in MONTH_LABEL_RECT.w ({})",
+            MONTH_LABEL_RECT.w
+        );
+    }
+
+    #[test]
     fn renders_expected_layers_and_transparent_padding() {
         let mut pixmap = Pixmap::new(WINDOW_WIDTH, WINDOW_HEIGHT).expect("pixmap");
-        let state = UiState::default();
+        let mut state = UiState::with_today(LocalDate::new(2026, 12, 1));
         let text = TextRenderer::new();
 
         render_popup(&mut pixmap, &state, &text, 1.0);
@@ -712,13 +1355,13 @@ mod tests {
         let ring_px = pixel_at(&pixmap, 106, 28);
         assert_eq!(ring_px[3], 255);
 
-        // Red header band at (246, 80) has strong red channel and full opacity.
-        let header_px = pixel_at(&pixmap, 246, 80);
+        // Red header band at (270, 99) has strong red channel and full opacity.
+        let header_px = pixel_at(&pixmap, 270, 99);
         assert_eq!(header_px[3], 255);
-        assert!(header_px[0] > 180 && header_px[1] < 60 && header_px[2] < 60);
+        assert!(header_px[0] > 150 && header_px[1] < 50 && header_px[2] < 50);
 
-        // Dark body at (246, 300) is opaque dark charcoal.
-        let body_px = pixel_at(&pixmap, 246, 300);
+        // Dark body margin at (42, 300) is opaque dark charcoal.
+        let body_px = pixel_at(&pixmap, 42, 300);
         assert_eq!(body_px[3], 255);
         assert!(body_px[0] < 30 && body_px[1] < 30 && body_px[2] < 35);
 
@@ -727,9 +1370,14 @@ mod tests {
         assert_eq!(pill_px[3], 255);
         assert!(pill_px[0] > 230 && pill_px[1] > 160 && pill_px[2] < 40);
 
+        // Render mid-glitter frame cleanly without disturbing transparent outer bounds.
+        state.jump_to_date_with_glitter(LocalDate::new(2026, 12, 1));
+        state.advance_animation(0.25);
+        render_popup(&mut pixmap, &state, &text, 1.0);
+        assert_eq!(pixel_at(&pixmap, 0, 0)[3], 0);
+
         if let Ok(path) = std::env::var("RUSTGUI_PREVIEW_PNG") {
             pixmap.save_png(path).expect("save preview png");
         }
     }
 }
-

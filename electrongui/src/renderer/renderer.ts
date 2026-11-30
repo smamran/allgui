@@ -1,17 +1,27 @@
 import {
+  CalendarCell,
+  CalendarDate,
+  GlitterState,
+  MONTH_NAMES,
+} from './calendar';
+import {
   BODY_RECT,
   BODY_THEME,
+  CALENDAR_SPEC,
   CARD_CORNER_RADIUS,
   CARD_RECT,
   CARD_SHADOW_SPEC,
   CLOSE_BUTTON_SPEC,
   CONTENT_RECT,
+  GLITTER_SPEC,
+  HEADER_NAV_SPEC,
   HEADER_RECT,
   HEADER_THEME,
   PILL_BUTTON_SPEC,
   Point,
   RINGS_SPEC,
   Rect,
+  WATERMARK_SPEC,
   WINDOW_SIZE,
   lerpRgbColor,
   rgba,
@@ -20,11 +30,23 @@ import {
 export interface PopupRenderState {
   closeHovered: boolean;
   closePressed: boolean;
+  prevHovered: boolean;
+  prevPressed: boolean;
+  nextHovered: boolean;
+  nextPressed: boolean;
   pillHovered: boolean;
   pillPressed: boolean;
   /** Smooth 0..1 interpolation factor for pill hover state (~140ms transition). */
   pillHoverProgress: number;
   pillLabel: string;
+  viewYear: number;
+  viewMonth: number;
+  today: CalendarDate;
+  selectedDate: CalendarDate | null;
+  hoveredDay: number | null;
+  cells: readonly CalendarCell[];
+  logoImage: HTMLImageElement | null;
+  glitter: GlitterState | null;
 }
 
 export interface RingGeometry {
@@ -184,13 +206,64 @@ export function hitTestPillButton(pt: Point, pressed = false): boolean {
 }
 
 /**
- * Hit-test for dragging the popup by the red header band (excluding the close button).
+ * Exact circular hit-test for the header previous-month ("<") button.
+ */
+export function hitTestPrevMonthButton(pt: Point): boolean {
+  const { prevButtonRect, buttonRadius } = HEADER_NAV_SPEC;
+  const cx = prevButtonRect.x + prevButtonRect.width / 2;
+  const cy = prevButtonRect.y + prevButtonRect.height / 2;
+  const dx = pt.x - cx;
+  const dy = pt.y - cy;
+  return dx * dx + dy * dy <= buttonRadius * buttonRadius;
+}
+
+/**
+ * Exact circular hit-test for the header next-month (">") button.
+ */
+export function hitTestNextMonthButton(pt: Point): boolean {
+  const { nextButtonRect, buttonRadius } = HEADER_NAV_SPEC;
+  const cx = nextButtonRect.x + nextButtonRect.width / 2;
+  const cy = nextButtonRect.y + nextButtonRect.height / 2;
+  const dx = pt.x - cx;
+  const dy = pt.y - cy;
+  return dx * dx + dy * dy <= buttonRadius * buttonRadius;
+}
+
+/**
+ * Hit-test for dragging the popup by the red header band (excluding interactive buttons).
  */
 export function hitTestHeaderDrag(pt: Point): boolean {
-  if (hitTestCloseButton(pt)) {
+  if (
+    hitTestCloseButton(pt) ||
+    hitTestPrevMonthButton(pt) ||
+    hitTestNextMonthButton(pt)
+  ) {
     return false;
   }
   return isPointInRoundedRect(pt, HEADER_RECT, CARD_CORNER_RADIUS, 0);
+}
+
+/**
+ * Hit-tests interactive day cells inside the middle dark content area.
+ * Returns the day number (1..31) if hovering/clicking an active day pill, or null.
+ */
+export function hitTestCalendarDay(
+  pt: Point,
+  cells: readonly CalendarCell[]
+): number | null {
+  for (const cell of cells) {
+    if (
+      isPointInRoundedRect(
+        pt,
+        cell.pillRect,
+        CALENDAR_SPEC.pillRadius,
+        CALENDAR_SPEC.pillRadius
+      )
+    ) {
+      return cell.day;
+    }
+  }
+  return null;
 }
 
 /**
@@ -322,14 +395,470 @@ function paintCardBody(ctx: CanvasRenderingContext2D): void {
 }
 
 /**
- * Extension hook for custom calendar grids, dates, or interactive cells
- * inside the middle dark content area (`x = 56, y = 140, w = 380, h = 385`).
+ * Renders the faded project logo watermark centered inside the dark card body
+ * behind all calendar text.
+ */
+function paintWatermark(
+  ctx: CanvasRenderingContext2D,
+  logoImage: HTMLImageElement | null
+): void {
+  if (!logoImage || !logoImage.complete || logoImage.naturalWidth <= 0) {
+    return;
+  }
+
+  ctx.save();
+  traceRoundedRect(
+    ctx,
+    BODY_RECT.x,
+    BODY_RECT.y,
+    BODY_RECT.width,
+    BODY_RECT.height,
+    0,
+    CARD_CORNER_RADIUS
+  );
+  ctx.clip();
+
+  const half = WATERMARK_SPEC.size / 2;
+  ctx.globalAlpha = WATERMARK_SPEC.opacity;
+  ctx.drawImage(
+    logoImage,
+    WATERMARK_SPEC.centerX - half,
+    WATERMARK_SPEC.centerY - half,
+    WATERMARK_SPEC.size,
+    WATERMARK_SPEC.size
+  );
+  ctx.restore();
+}
+
+/**
+ * Draws a 4-point concave sparkle star centered at `(cx, cy)`.
+ */
+function drawFourPointStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  outerRadius: number,
+  rotation: number,
+  color: string,
+  alpha: number
+): void {
+  if (alpha <= 0.005 || outerRadius <= 0.2) {
+    return;
+  }
+  const innerRadius = outerRadius * 0.27;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(rotation);
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * Math.PI) / 4;
+    const r = i % 2 === 0 ? outerRadius : innerRadius;
+    const px = Math.cos(angle) * r;
+    const py = Math.sin(angle) * r;
+    if (i === 0) {
+      ctx.moveTo(px, py);
+    } else {
+      ctx.lineTo(px, py);
+    }
+  }
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Renders the monthly SUN-SAT weekday row and 6x7 day grid inside the dark card body.
  */
 export function paintContent(
-  _ctx: CanvasRenderingContext2D,
-  _contentRect: Rect
+  ctx: CanvasRenderingContext2D,
+  _contentRect: Rect,
+  state?: PopupRenderState
 ): void {
-  // Intentionally clean and empty by design; add custom content rendering here.
+  if (!state) {
+    return;
+  }
+
+  ctx.save();
+
+  // 1. Weekday header row (SUN - SAT)
+  const {
+    columns,
+    weekdayLabels,
+    weekdayRowTop,
+    weekdayRowHeight,
+    weekdayFont,
+    cellWidth,
+    dividerY,
+    dividerColor,
+    pillRadius,
+  } = CALENDAR_SPEC;
+  const weekdayCenterY = weekdayRowTop + weekdayRowHeight / 2;
+
+  ctx.font = weekdayFont;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (let col = 0; col < columns; col++) {
+    const cx = CONTENT_RECT.x + col * cellWidth + cellWidth / 2;
+    ctx.fillStyle =
+      col === 0 ? CALENDAR_SPEC.sundayColor : CALENDAR_SPEC.mutedWeekdayColor;
+    ctx.fillText(weekdayLabels[col], cx, weekdayCenterY);
+  }
+
+  // Subtle divider line below weekdays
+  ctx.beginPath();
+  ctx.moveTo(CONTENT_RECT.x + 4, dividerY);
+  ctx.lineTo(CONTENT_RECT.x + CONTENT_RECT.width - 4, dividerY);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = dividerColor;
+  ctx.stroke();
+
+  // 2. Day cells (1..days_in_month)
+  const isViewingCurrentMonth =
+    state.viewYear === state.today.year && state.viewMonth === state.today.month;
+
+  for (const cell of state.cells) {
+    const isToday = isViewingCurrentMonth && cell.day === state.today.day;
+    const isSelected =
+      state.selectedDate !== null &&
+      state.selectedDate.year === state.viewYear &&
+      state.selectedDate.month === state.viewMonth &&
+      state.selectedDate.day === cell.day;
+    const isHovered = state.hoveredDay === cell.day;
+    const isSunday = cell.col === 0;
+
+    // Cell pill background / accent ring
+    if (isToday) {
+      if (isSelected) {
+        // Soft outer amber halo for focused today cell
+        ctx.save();
+        traceRoundedRect(
+          ctx,
+          cell.pillRect.x - 2,
+          cell.pillRect.y - 2,
+          cell.pillRect.width + 4,
+          cell.pillRect.height + 4,
+          pillRadius + 2,
+          pillRadius + 2
+        );
+        ctx.strokeStyle = rgba(255, 226, 77, 52);
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      traceRoundedRect(
+        ctx,
+        cell.pillRect.x,
+        cell.pillRect.y,
+        cell.pillRect.width,
+        cell.pillRect.height,
+        pillRadius,
+        pillRadius
+      );
+      ctx.fillStyle = isSelected
+        ? CALENDAR_SPEC.todayFocusedFill
+        : isHovered
+          ? rgba(255, 193, 7, 48)
+          : CALENDAR_SPEC.todayFill;
+      ctx.fill();
+      ctx.lineWidth = isSelected
+        ? CALENDAR_SPEC.todayFocusedBorderWidth
+        : CALENDAR_SPEC.todayBorderWidth;
+      ctx.strokeStyle = isSelected
+        ? CALENDAR_SPEC.todayBrightColor
+        : CALENDAR_SPEC.todayAccentColor;
+      ctx.stroke();
+    } else if (isSelected || isHovered) {
+      traceRoundedRect(
+        ctx,
+        cell.pillRect.x,
+        cell.pillRect.y,
+        cell.pillRect.width,
+        cell.pillRect.height,
+        pillRadius,
+        pillRadius
+      );
+      ctx.fillStyle = isSelected
+        ? CALENDAR_SPEC.selectedFill
+        : CALENDAR_SPEC.hoverFill;
+      ctx.fill();
+      ctx.lineWidth = isSelected ? 1.4 : 1.0;
+      ctx.strokeStyle = isSelected
+        ? CALENDAR_SPEC.selectedBorder
+        : CALENDAR_SPEC.hoverBorder;
+      ctx.stroke();
+    }
+
+    // Numeral color and weight
+    ctx.font = isToday ? CALENDAR_SPEC.todayFont : CALENDAR_SPEC.dayFont;
+    if (isToday) {
+      ctx.fillStyle = isSelected
+        ? CALENDAR_SPEC.todayBrightColor
+        : CALENDAR_SPEC.todayAccentColor;
+    } else if (isSunday) {
+      ctx.fillStyle = CALENDAR_SPEC.sundayColor;
+    } else {
+      ctx.fillStyle = CALENDAR_SPEC.regularColor;
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(cell.day), cell.center.x, cell.center.y + 0.5);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Renders the golden glitter burst, shimmer sweep, and pulsing amber glow
+ * centered on today's cell, smoothly fading out over ~1.8 seconds.
+ */
+function paintGlitterEffect(
+  ctx: CanvasRenderingContext2D,
+  glitter: GlitterState | null
+): void {
+  if (!glitter || !glitter.active) {
+    return;
+  }
+
+  const progress = Math.max(
+    0,
+    Math.min(1, glitter.elapsedMs / GLITTER_SPEC.durationMs)
+  );
+  if (progress >= 1) {
+    return;
+  }
+
+  // Smooth fade-out envelope (ramps up fast, fades cleanly to 0 at progress = 1)
+  const fadeIn = Math.min(1, progress / 0.08);
+  const fadeOut = Math.pow(1 - progress, 1.75);
+  const envelope = fadeIn * fadeOut;
+
+  ctx.save();
+  traceRoundedRect(
+    ctx,
+    BODY_RECT.x,
+    BODY_RECT.y,
+    BODY_RECT.width,
+    BODY_RECT.height,
+    0,
+    CARD_CORNER_RADIUS
+  );
+  ctx.clip();
+
+  // 1. Soft pulsing amber radial glow
+  const pulse = 0.78 + 0.22 * Math.sin(progress * Math.PI * 5.0);
+  const glowRadius = 56 + 10 * Math.sin(progress * Math.PI * 2.5);
+  const glowAlpha = 0.42 * envelope * pulse;
+  const glowGrad = ctx.createRadialGradient(
+    glitter.origin.x,
+    glitter.origin.y,
+    4,
+    glitter.origin.x,
+    glitter.origin.y,
+    glowRadius
+  );
+  glowGrad.addColorStop(0.0, rgba(255, 248, 220, Math.round(255 * glowAlpha)));
+  glowGrad.addColorStop(
+    0.35,
+    rgba(255, 226, 77, Math.round(210 * glowAlpha))
+  );
+  glowGrad.addColorStop(
+    0.7,
+    rgba(255, 193, 7, Math.round(115 * glowAlpha))
+  );
+  glowGrad.addColorStop(1.0, rgba(255, 193, 7, 0));
+
+  ctx.beginPath();
+  ctx.arc(glitter.origin.x, glitter.origin.y, glowRadius, 0, Math.PI * 2);
+  ctx.fillStyle = glowGrad;
+  ctx.fill();
+
+  // 2. Subtle golden shimmer sweep clipped inside today's focus pill
+  if (progress < 0.55) {
+    const sweepT = progress / 0.55;
+    const sweepAlpha = Math.sin(sweepT * Math.PI) * 0.65;
+    const { x, y, width, height } = glitter.pillRect;
+    const sweepCenterX = x - width * 0.4 + sweepT * width * 1.8;
+
+    ctx.save();
+    traceRoundedRect(
+      ctx,
+      x,
+      y,
+      width,
+      height,
+      CALENDAR_SPEC.pillRadius,
+      CALENDAR_SPEC.pillRadius
+    );
+    ctx.clip();
+
+    const shimmerGrad = ctx.createLinearGradient(
+      sweepCenterX - 18,
+      y,
+      sweepCenterX + 18,
+      y + height
+    );
+    shimmerGrad.addColorStop(0.0, rgba(255, 248, 220, 0));
+    shimmerGrad.addColorStop(
+      0.5,
+      rgba(255, 248, 220, Math.round(220 * sweepAlpha))
+    );
+    shimmerGrad.addColorStop(1.0, rgba(255, 226, 77, 0));
+
+    ctx.fillStyle = shimmerGrad;
+    ctx.fillRect(x, y, width, height);
+    ctx.restore();
+  }
+
+  // 3. Twinkling 4-point star sparkles and dust specks
+  for (const p of glitter.particles) {
+    const localProgress =
+      (progress - p.delayRatio) / Math.max(0.01, 1 - p.delayRatio);
+    if (localProgress <= 0 || localProgress >= 1) {
+      continue;
+    }
+
+    const easeOut = 1 - Math.pow(1 - localProgress, 2.2);
+    const radius = p.startRadius + p.travelDist * easeOut;
+    const px = glitter.origin.x + Math.cos(p.angle) * radius;
+    const py =
+      glitter.origin.y + Math.sin(p.angle) * radius + p.liftY * easeOut;
+
+    const particleFade =
+      Math.min(1, localProgress / 0.12) * Math.pow(1 - localProgress, 1.65);
+    const twinkle =
+      0.28 +
+      0.72 *
+        Math.pow(
+          Math.abs(Math.sin(localProgress * p.twinkleFreq + p.twinklePhase)),
+          1.4
+        );
+    const alpha = particleFade * twinkle;
+
+    if (p.kind === 'star') {
+      const sizeScale = 0.6 + 0.55 * twinkle;
+      drawFourPointStar(
+        ctx,
+        px,
+        py,
+        p.size * sizeScale,
+        p.rotation + localProgress * p.rotationSpeed,
+        p.color,
+        alpha
+      );
+    } else if (alpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      ctx.beginPath();
+      ctx.arc(px, py, p.size, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Renders the "<", month name, ">", and 4-digit year in the lower clear band
+ * of the glossy crimson header (y ~ 78..120, below rings and clear of close button).
+ */
+function paintHeaderNavigation(
+  ctx: CanvasRenderingContext2D,
+  state: PopupRenderState
+): void {
+  const drawArrowButton = (
+    rect: Rect,
+    direction: 'prev' | 'next',
+    hovered: boolean,
+    pressed: boolean
+  ): void => {
+    ctx.save();
+    const cx = rect.x + rect.width / 2;
+    const cy = rect.y + rect.height / 2;
+    const r = HEADER_NAV_SPEC.buttonRadius;
+
+    if (pressed) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = HEADER_NAV_SPEC.pressedFill;
+      ctx.fill();
+    } else if (hovered) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 0.5, 0, Math.PI * 2);
+      ctx.fillStyle = HEADER_NAV_SPEC.hoverFill;
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = HEADER_NAV_SPEC.hoverBorder;
+      ctx.stroke();
+    }
+
+    const yShift = pressed ? HEADER_NAV_SPEC.pressedOffsetY : 0;
+    const hw = HEADER_NAV_SPEC.chevronHalfW;
+    const hh = HEADER_NAV_SPEC.chevronHalfH;
+    const tipX = direction === 'prev' ? cx - hw * 0.65 : cx + hw * 0.65;
+    const armX = direction === 'prev' ? cx + hw * 0.65 : cx - hw * 0.65;
+
+    ctx.beginPath();
+    ctx.moveTo(armX, cy - hh + yShift);
+    ctx.lineTo(tipX, cy + yShift);
+    ctx.lineTo(armX, cy + hh + yShift);
+    ctx.lineWidth = HEADER_NAV_SPEC.chevronStrokeWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = pressed
+      ? HEADER_NAV_SPEC.chevronPressed
+      : hovered
+        ? HEADER_NAV_SPEC.chevronHover
+        : HEADER_NAV_SPEC.chevronNormal;
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  drawArrowButton(
+    HEADER_NAV_SPEC.prevButtonRect,
+    'prev',
+    state.prevHovered,
+    state.prevPressed
+  );
+  drawArrowButton(
+    HEADER_NAV_SPEC.nextButtonRect,
+    'next',
+    state.nextHovered,
+    state.nextPressed
+  );
+
+  // Month name & Year text
+  ctx.save();
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = HEADER_NAV_SPEC.textShadowColor;
+  ctx.shadowBlur = 2;
+  ctx.shadowOffsetY = 1;
+  ctx.fillStyle = HEADER_NAV_SPEC.textColor;
+
+  const monthLabel = MONTH_NAMES[state.viewMonth] ?? '';
+  ctx.font = HEADER_NAV_SPEC.monthFont;
+  ctx.textAlign = 'center';
+  ctx.fillText(
+    monthLabel,
+    HEADER_NAV_SPEC.monthCenterX,
+    HEADER_NAV_SPEC.textCenterY
+  );
+
+  ctx.font = HEADER_NAV_SPEC.yearFont;
+  ctx.textAlign = 'right';
+  ctx.fillText(
+    String(state.viewYear),
+    HEADER_NAV_SPEC.yearRightX,
+    HEADER_NAV_SPEC.textCenterY
+  );
+
+  ctx.restore();
 }
 
 /**
@@ -702,8 +1231,11 @@ export function renderPopup(
 
   paintCardShadow(ctx);
   paintCardBody(ctx);
-  paintContent(ctx, CONTENT_RECT);
+  paintWatermark(ctx, state.logoImage);
+  paintContent(ctx, CONTENT_RECT, state);
+  paintGlitterEffect(ctx, state.glitter);
   paintRedHeader(ctx);
+  paintHeaderNavigation(ctx, state);
   paintBindingRings(ctx);
   paintCloseButton(ctx, state.closeHovered, state.closePressed);
   paintPillButton(ctx, state);

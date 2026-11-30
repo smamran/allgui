@@ -3,14 +3,15 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace DotWpfGui;
 
 /// <summary>
 /// High-level WPF <see cref="FrameworkElement"/> that renders the layered calendar-card chrome,
-/// performs exact-shape hit-testing (keeping outer transparent padding and shadows click-through),
-/// and drives native WPF hover/press/cursor/drag interactions.
+/// faded logo watermark, interactive monthly calendar grid, header month/year navigation,
+/// and golden glitter "Today" animation, while keeping outer transparent padding click-through.
 /// </summary>
 public sealed class CalendarCardSurface : FrameworkElement
 {
@@ -18,13 +19,48 @@ public sealed class CalendarCardSurface : FrameworkElement
     {
         None,
         CloseButton,
+        PrevButton,
+        NextButton,
+        DayCell,
         PillButton
     }
+
+    private static readonly string[] WeekdayLabels = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
     private static readonly Typeface PillTypeface = new(
         new FontFamily("Segoe UI"),
         FontStyles.Normal,
         FontWeights.SemiBold,
+        FontStretches.Normal);
+
+    private static readonly Typeface HeaderMonthTypeface = new(
+        new FontFamily("Segoe UI"),
+        FontStyles.Normal,
+        FontWeights.Bold,
+        FontStretches.Normal);
+
+    private static readonly Typeface HeaderYearTypeface = new(
+        new FontFamily("Segoe UI"),
+        FontStyles.Normal,
+        FontWeights.Bold,
+        FontStretches.Normal);
+
+    private static readonly Typeface WeekdayTypeface = new(
+        new FontFamily("Segoe UI"),
+        FontStyles.Normal,
+        FontWeights.SemiBold,
+        FontStretches.Normal);
+
+    private static readonly Typeface DayNormalTypeface = new(
+        new FontFamily("Segoe UI"),
+        FontStyles.Normal,
+        FontWeights.SemiBold,
+        FontStretches.Normal);
+
+    private static readonly Typeface DayBoldTypeface = new(
+        new FontFamily("Segoe UI"),
+        FontStyles.Normal,
+        FontWeights.Bold,
         FontStretches.Normal);
 
     // Pre-built static frozen brushes, pens, and geometries
@@ -50,16 +86,49 @@ public sealed class CalendarCardSurface : FrameworkElement
     private readonly Pen _pillOuterBorderPen;
     private readonly Brush _pillTextBrush;
 
+    private readonly Brush _headerTextBrush;
+    private readonly Brush _headerTextShadowBrush;
+    private readonly Brush _weekdaySundayBrush;
+    private readonly Brush _weekdayDefaultBrush;
+    private readonly Pen _gridDividerPen;
+    private readonly Brush _daySundayBrush;
+    private readonly Brush _dayDefaultBrush;
+    private readonly Brush _dayHoverFillBrush;
+    private readonly Pen _dayHoverBorderPen;
+    private readonly Brush _dayPressedFillBrush;
+    private readonly Brush _daySelectedFillBrush;
+    private readonly Pen _daySelectedBorderPen;
+    private readonly Brush _todayFocusFillBrush;
+    private readonly Brush _todaySubtleFillBrush;
+    private readonly Pen _todaySubtleBorderPen;
+    private readonly Brush _todayBrightGoldBrush;
+    private readonly Brush _todayCreamWhiteBrush;
+
+    private readonly ImageSource? _watermarkImage;
+    private readonly CalendarGlitterEffect _glitterEffect = new();
+
     private readonly DispatcherTimer _pillAnimTimer;
+    private readonly DispatcherTimer _glitterAnimTimer;
 
     private bool _closeHovered;
+    private bool _prevHovered;
+    private bool _nextHovered;
     private bool _pillHovered;
+    private int _hoveredDayCellIndex = -1;
+    private int _pressedDayCellIndex = -1;
     private HitTarget _pressedTarget = HitTarget.None;
 
     private double _pillHoverProgress;
     private double _pillHoverStart;
     private double _pillHoverTarget;
     private long _pillAnimStartTicks;
+
+    private bool _isGlitterActive;
+    private long _glitterStartTicks;
+
+    private int _displayedYear;
+    private int _displayedMonth;
+    private DateTime? _selectedDate;
 
     private string _actionButtonText = "Today";
 
@@ -72,7 +141,15 @@ public sealed class CalendarCardSurface : FrameworkElement
         Cursor = Cursors.Arrow;
 
         RenderOptions.SetEdgeMode(this, EdgeMode.Unspecified);
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+
+        DateTime today = DateTime.Today;
+        _displayedYear = today.Year;
+        _displayedMonth = today.Month;
+        _selectedDate = today;
+
+        _watermarkImage = LoadWatermarkImage();
 
         _bodyGeometry = CreateBottomRoundedRectGeometry(CalendarPopupTheme.BodyRect, CalendarPopupTheme.CardCornerRadius);
         _bodyBrush = Freeze(new LinearGradientBrush(
@@ -172,12 +249,54 @@ public sealed class CalendarCardSurface : FrameworkElement
 
         _pillTextBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.PillTextColor));
 
+        _headerTextBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.HeaderTextColor));
+        _headerTextShadowBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.HeaderTextShadowColor));
+        _weekdaySundayBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.WeekdaySundayColor));
+        _weekdayDefaultBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.WeekdayDefaultColor));
+        _gridDividerPen = Freeze(new Pen(
+            Freeze(new SolidColorBrush(CalendarPopupTheme.GridDividerColor)),
+            1.0));
+        _daySundayBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.DaySundayColor));
+        _dayDefaultBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.DayDefaultColor));
+        _dayHoverFillBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.DayHoverFill));
+        _dayHoverBorderPen = Freeze(new Pen(
+            Freeze(new SolidColorBrush(CalendarPopupTheme.DayHoverBorder)),
+            1.0));
+        _dayPressedFillBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.DayPressedFill));
+        _daySelectedFillBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.DaySelectedFill));
+        _daySelectedBorderPen = Freeze(new Pen(
+            Freeze(new SolidColorBrush(CalendarPopupTheme.DaySelectedBorder)),
+            1.25));
+        _todayFocusFillBrush = Freeze(new LinearGradientBrush(
+            CalendarPopupTheme.TodayFocusFillTop,
+            CalendarPopupTheme.TodayFocusFillBottom,
+            new Point(0, 0),
+            new Point(0, 1)));
+        _todaySubtleFillBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.TodaySubtleFill));
+        _todaySubtleBorderPen = Freeze(new Pen(
+            Freeze(new SolidColorBrush(CalendarPopupTheme.TodaySubtleBorder)),
+            1.35));
+        _todayBrightGoldBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.TodayBrightGoldColor));
+        _todayCreamWhiteBrush = Freeze(new SolidColorBrush(CalendarPopupTheme.TodayCreamWhiteColor));
+
         _pillAnimTimer = new DispatcherTimer(DispatcherPriority.Render)
         {
             Interval = TimeSpan.FromMilliseconds(16)
         };
         _pillAnimTimer.Tick += OnPillAnimTick;
+
+        _glitterAnimTimer = new DispatcherTimer(DispatcherPriority.Render)
+        {
+            Interval = TimeSpan.FromMilliseconds(16)
+        };
+        _glitterAnimTimer.Tick += OnGlitterAnimTick;
     }
+
+    public int DisplayedYear => _displayedYear;
+
+    public int DisplayedMonth => _displayedMonth;
+
+    public DateTime? SelectedDate => _selectedDate;
 
     public string ActionButtonText
     {
@@ -208,6 +327,46 @@ public sealed class CalendarCardSurface : FrameworkElement
     public void StopAnimations()
     {
         _pillAnimTimer.Stop();
+        _glitterAnimTimer.Stop();
+        _isGlitterActive = false;
+    }
+
+    public void NavigateMonth(int deltaMonths)
+    {
+        var current = new DateTime(_displayedYear, _displayedMonth, 1);
+        var next = current.AddMonths(deltaMonths);
+        _displayedYear = next.Year;
+        _displayedMonth = next.Month;
+
+        DateTime today = DateTime.Today;
+        if (_displayedYear != today.Year || _displayedMonth != today.Month)
+        {
+            _isGlitterActive = false;
+            _glitterAnimTimer.Stop();
+        }
+
+        InvalidateVisual();
+    }
+
+    public void JumpToToday(bool triggerGlitter = true)
+    {
+        DateTime today = DateTime.Today;
+        _displayedYear = today.Year;
+        _displayedMonth = today.Month;
+        _selectedDate = today;
+
+        if (triggerGlitter)
+        {
+            _glitterEffect.Reset();
+            _glitterStartTicks = Stopwatch.GetTimestamp();
+            _isGlitterActive = true;
+            if (!_glitterAnimTimer.IsEnabled)
+            {
+                _glitterAnimTimer.Start();
+            }
+        }
+
+        InvalidateVisual();
     }
 
     protected override HitTestResult? HitTestCore(PointHitTestParameters hitTestParameters)
@@ -233,9 +392,12 @@ public sealed class CalendarCardSurface : FrameworkElement
 
         DrawCardOuterShadow(dc);
         DrawDarkBody(dc);
+        DrawWatermark(dc);
         DrawRedHeader(dc);
         DrawBindingRings(dc);
         DrawCloseButton(dc, _closeHovered, _pressedTarget == HitTarget.CloseButton && _closeHovered);
+        DrawHeaderControls(dc, pixelsPerDip);
+        DrawCalendarGrid(dc, pixelsPerDip);
         PaintContentCallback?.Invoke(dc, CalendarPopupTheme.ContentRect);
         DrawBottomPillButton(
             dc,
@@ -264,6 +426,24 @@ public sealed class CalendarCardSurface : FrameworkElement
         if (_closeHovered)
         {
             _closeHovered = false;
+            dirty = true;
+        }
+
+        if (_prevHovered)
+        {
+            _prevHovered = false;
+            dirty = true;
+        }
+
+        if (_nextHovered)
+        {
+            _nextHovered = false;
+            dirty = true;
+        }
+
+        if (_hoveredDayCellIndex != -1)
+        {
+            _hoveredDayCellIndex = -1;
             dirty = true;
         }
 
@@ -296,6 +476,26 @@ public sealed class CalendarCardSurface : FrameworkElement
             return;
         }
 
+        if (CalendarPopupTheme.HitTestPrevButton(pt))
+        {
+            _pressedTarget = HitTarget.PrevButton;
+            _prevHovered = true;
+            CaptureMouse();
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
+        if (CalendarPopupTheme.HitTestNextButton(pt))
+        {
+            _pressedTarget = HitTarget.NextButton;
+            _nextHovered = true;
+            CaptureMouse();
+            InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
         if (CalendarPopupTheme.HitTestPillButton(pt))
         {
             _pressedTarget = HitTarget.PillButton;
@@ -308,6 +508,18 @@ public sealed class CalendarCardSurface : FrameworkElement
 
         if (HitTestContentCallback?.Invoke(pt) == true)
         {
+            e.Handled = true;
+            return;
+        }
+
+        int dayCellIndex = HitTestActiveDayCell(pt);
+        if (dayCellIndex >= 0)
+        {
+            _pressedTarget = HitTarget.DayCell;
+            _pressedDayCellIndex = dayCellIndex;
+            _hoveredDayCellIndex = dayCellIndex;
+            CaptureMouse();
+            InvalidateVisual();
             e.Handled = true;
             return;
         }
@@ -329,7 +541,9 @@ public sealed class CalendarCardSurface : FrameworkElement
 
         Point pt = e.GetPosition(this);
         HitTarget target = _pressedTarget;
+        int pressedCell = _pressedDayCellIndex;
         _pressedTarget = HitTarget.None;
+        _pressedDayCellIndex = -1;
 
         if (IsMouseCaptured)
         {
@@ -340,6 +554,36 @@ public sealed class CalendarCardSurface : FrameworkElement
         {
             InvalidateVisual();
             CloseRequested?.Invoke(this, EventArgs.Empty);
+            e.Handled = true;
+            return;
+        }
+
+        if (target == HitTarget.PrevButton && CalendarPopupTheme.HitTestPrevButton(pt))
+        {
+            NavigateMonth(-1);
+            UpdateHoverStates(pt);
+            e.Handled = true;
+            return;
+        }
+
+        if (target == HitTarget.NextButton && CalendarPopupTheme.HitTestNextButton(pt))
+        {
+            NavigateMonth(1);
+            UpdateHoverStates(pt);
+            e.Handled = true;
+            return;
+        }
+
+        if (target == HitTarget.DayCell && pressedCell >= 0 && HitTestActiveDayCell(pt) == pressedCell)
+        {
+            int day = GetDayForCellIndex(pressedCell);
+            if (day > 0)
+            {
+                _selectedDate = new DateTime(_displayedYear, _displayedMonth, day);
+            }
+
+            UpdateHoverStates(pt);
+            InvalidateVisual();
             e.Handled = true;
             return;
         }
@@ -364,6 +608,7 @@ public sealed class CalendarCardSurface : FrameworkElement
         if (_pressedTarget != HitTarget.None)
         {
             _pressedTarget = HitTarget.None;
+            _pressedDayCellIndex = -1;
             InvalidateVisual();
         }
     }
@@ -371,6 +616,9 @@ public sealed class CalendarCardSurface : FrameworkElement
     private void UpdateHoverStates(Point pt)
     {
         bool closeHit = CalendarPopupTheme.HitTestCloseButton(pt);
+        bool prevHit = CalendarPopupTheme.HitTestPrevButton(pt);
+        bool nextHit = CalendarPopupTheme.HitTestNextButton(pt);
+        int dayCellHit = HitTestActiveDayCell(pt);
         bool pillHit = CalendarPopupTheme.HitTestPillButton(
             pt,
             isPressed: _pressedTarget == HitTarget.PillButton && _pillHovered);
@@ -385,19 +633,67 @@ public sealed class CalendarCardSurface : FrameworkElement
                 needsRender = true;
             }
 
+            if (_prevHovered != prevHit)
+            {
+                _prevHovered = prevHit;
+                needsRender = true;
+            }
+
+            if (_nextHovered != nextHit)
+            {
+                _nextHovered = nextHit;
+                needsRender = true;
+            }
+
+            if (_hoveredDayCellIndex != dayCellHit)
+            {
+                _hoveredDayCellIndex = dayCellHit;
+                needsRender = true;
+            }
+
             if (_pillHovered != pillHit)
             {
                 _pillHovered = pillHit;
                 StartPillHoverAnimation(pillHit ? 1.0 : 0.0);
             }
 
-            Cursor = (closeHit || pillHit) ? Cursors.Hand : Cursors.Arrow;
+            Cursor = (closeHit || prevHit || nextHit || pillHit || dayCellHit >= 0)
+                ? Cursors.Hand
+                : Cursors.Arrow;
         }
         else if (_pressedTarget == HitTarget.CloseButton)
         {
             if (_closeHovered != closeHit)
             {
                 _closeHovered = closeHit;
+                needsRender = true;
+            }
+            Cursor = Cursors.Hand;
+        }
+        else if (_pressedTarget == HitTarget.PrevButton)
+        {
+            if (_prevHovered != prevHit)
+            {
+                _prevHovered = prevHit;
+                needsRender = true;
+            }
+            Cursor = Cursors.Hand;
+        }
+        else if (_pressedTarget == HitTarget.NextButton)
+        {
+            if (_nextHovered != nextHit)
+            {
+                _nextHovered = nextHit;
+                needsRender = true;
+            }
+            Cursor = Cursors.Hand;
+        }
+        else if (_pressedTarget == HitTarget.DayCell)
+        {
+            int nextHover = dayCellHit == _pressedDayCellIndex ? dayCellHit : -1;
+            if (_hoveredDayCellIndex != nextHover)
+            {
+                _hoveredDayCellIndex = nextHover;
                 needsRender = true;
             }
             Cursor = Cursors.Hand;
@@ -453,6 +749,43 @@ public sealed class CalendarCardSurface : FrameworkElement
         InvalidateVisual();
     }
 
+    private void OnGlitterAnimTick(object? sender, EventArgs e)
+    {
+        double elapsedMs = (Stopwatch.GetTimestamp() - _glitterStartTicks) * 1000.0 / Stopwatch.Frequency;
+        if (elapsedMs >= CalendarPopupTheme.GlitterDuration.TotalMilliseconds)
+        {
+            _isGlitterActive = false;
+            _glitterAnimTimer.Stop();
+        }
+
+        InvalidateVisual();
+    }
+
+    private int HitTestActiveDayCell(Point pt)
+    {
+        int cellIndex = CalendarPopupTheme.HitTestDayCellIndex(pt);
+        return GetDayForCellIndex(cellIndex) > 0 ? cellIndex : -1;
+    }
+
+    private int GetDayForCellIndex(int cellIndex)
+    {
+        if (cellIndex < 0 || cellIndex >= CalendarPopupTheme.CalendarRows * CalendarPopupTheme.CalendarColumns)
+        {
+            return 0;
+        }
+
+        int firstDayOfWeek = (int)new DateTime(_displayedYear, _displayedMonth, 1).DayOfWeek;
+        int daysInMonth = DateTime.DaysInMonth(_displayedYear, _displayedMonth);
+        int day = cellIndex - firstDayOfWeek + 1;
+        return (day >= 1 && day <= daysInMonth) ? day : 0;
+    }
+
+    private int GetCellIndexForDay(int day)
+    {
+        int firstDayOfWeek = (int)new DateTime(_displayedYear, _displayedMonth, 1).DayOfWeek;
+        return firstDayOfWeek + (day - 1);
+    }
+
     private static void DrawCardOuterShadow(DrawingContext dc)
     {
         Rect card = CalendarPopupTheme.CardRect;
@@ -489,6 +822,20 @@ public sealed class CalendarCardSurface : FrameworkElement
             new Point(CalendarPopupTheme.BodyRect.Right, seamY));
 
         dc.DrawGeometry(null, _bodyInnerBorderPen, _bodyInnerBorderGeometry);
+    }
+
+    private void DrawWatermark(DrawingContext dc)
+    {
+        if (_watermarkImage is null)
+        {
+            return;
+        }
+
+        dc.PushClip(_bodyGeometry);
+        dc.PushOpacity(CalendarPopupTheme.WatermarkOpacity);
+        dc.DrawImage(_watermarkImage, CalendarPopupTheme.WatermarkRect);
+        dc.Pop();
+        dc.Pop();
     }
 
     private void DrawRedHeader(DrawingContext dc)
@@ -599,6 +946,333 @@ public sealed class CalendarCardSurface : FrameworkElement
 
         dc.DrawLine(glyphPen, new Point(left, top), new Point(right, bottom));
         dc.DrawLine(glyphPen, new Point(right, top), new Point(left, bottom));
+    }
+
+    private void DrawHeaderControls(DrawingContext dc, double pixelsPerDip)
+    {
+        bool prevPressed = _pressedTarget == HitTarget.PrevButton && _prevHovered;
+        bool nextPressed = _pressedTarget == HitTarget.NextButton && _nextHovered;
+
+        DrawHeaderNavButton(dc, CalendarPopupTheme.PrevButtonRect, isPrev: true, _prevHovered, prevPressed);
+        DrawHeaderNavButton(dc, CalendarPopupTheme.NextButtonRect, isPrev: false, _nextHovered, nextPressed);
+
+        string monthName = CultureInfo.InvariantCulture.DateTimeFormat
+            .GetMonthName(_displayedMonth)
+            .ToUpperInvariant();
+
+        DrawHeaderText(
+            dc,
+            monthName,
+            HeaderMonthTypeface,
+            18.5,
+            CalendarPopupTheme.HeaderMonthRect.Left,
+            CalendarPopupTheme.HeaderMonthRect.Width,
+            centerHorizontally: true,
+            pixelsPerDip);
+
+        string yearString = _displayedYear.ToString("D4", CultureInfo.InvariantCulture);
+        DrawHeaderText(
+            dc,
+            yearString,
+            HeaderYearTypeface,
+            21.5,
+            CalendarPopupTheme.HeaderYearRightX,
+            width: 0.0,
+            centerHorizontally: false,
+            pixelsPerDip);
+    }
+
+    private void DrawHeaderText(
+        DrawingContext dc,
+        string text,
+        Typeface typeface,
+        double fontSizeDip,
+        double anchorX,
+        double width,
+        bool centerHorizontally,
+        double pixelsPerDip)
+    {
+        var shadowFormatted = new FormattedText(
+            text,
+            CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight,
+            typeface,
+            fontSizeDip,
+            _headerTextShadowBrush,
+            pixelsPerDip);
+
+        var mainFormatted = new FormattedText(
+            text,
+            CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight,
+            typeface,
+            fontSizeDip,
+            _headerTextBrush,
+            pixelsPerDip);
+
+        double x = centerHorizontally
+            ? anchorX + (width - mainFormatted.Width) * 0.5
+            : anchorX - mainFormatted.Width;
+        double y = CalendarPopupTheme.HeaderControlsCenterY - mainFormatted.Height * 0.5;
+
+        dc.DrawText(shadowFormatted, new Point(x, y + 1.0));
+        dc.DrawText(mainFormatted, new Point(x, y));
+    }
+
+    private static void DrawHeaderNavButton(DrawingContext dc, Rect rect, bool isPrev, bool hovered, bool pressed)
+    {
+        var center = new Point(rect.Left + rect.Width * 0.5, rect.Top + rect.Height * 0.5);
+        double radius = rect.Width * 0.5;
+
+        if (pressed)
+        {
+            var fill = Freeze(new SolidColorBrush(CalendarPopupTheme.NavPressedFill));
+            dc.DrawEllipse(fill, null, center, radius, radius);
+        }
+        else if (hovered)
+        {
+            var fill = Freeze(new SolidColorBrush(CalendarPopupTheme.NavHoverFill));
+            var border = Freeze(new Pen(Freeze(new SolidColorBrush(CalendarPopupTheme.NavHoverBorder)), 1.0));
+            dc.DrawEllipse(fill, border, center, radius - 0.5, radius - 0.5);
+        }
+
+        Color glyphColor = pressed
+            ? CalendarPopupTheme.NavGlyphPressed
+            : hovered
+                ? CalendarPopupTheme.NavGlyphHover
+                : CalendarPopupTheme.NavGlyphNormal;
+
+        var glyphPen = new Pen(Freeze(new SolidColorBrush(glyphColor)), 2.0)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        };
+        glyphPen.Freeze();
+
+        double yShift = pressed ? CalendarPopupTheme.HeaderNavPressOffsetY : 0.0;
+        double cy = center.Y + yShift;
+        double dx = 3.2;
+        double dy = 5.2;
+
+        var chevron = new StreamGeometry();
+        using (StreamGeometryContext ctx = chevron.Open())
+        {
+            if (isPrev)
+            {
+                ctx.BeginFigure(new Point(center.X + dx * 0.65, cy - dy), false, false);
+                ctx.LineTo(new Point(center.X - dx * 0.85, cy), true, false);
+                ctx.LineTo(new Point(center.X + dx * 0.65, cy + dy), true, false);
+            }
+            else
+            {
+                ctx.BeginFigure(new Point(center.X - dx * 0.65, cy - dy), false, false);
+                ctx.LineTo(new Point(center.X + dx * 0.85, cy), true, false);
+                ctx.LineTo(new Point(center.X - dx * 0.65, cy + dy), true, false);
+            }
+        }
+        chevron.Freeze();
+        dc.DrawGeometry(null, glyphPen, chevron);
+    }
+
+    private void DrawCalendarGrid(DrawingContext dc, double pixelsPerDip)
+    {
+        for (int col = 0; col < CalendarPopupTheme.CalendarColumns; col++)
+        {
+            Brush labelBrush = col == 0 ? _weekdaySundayBrush : _weekdayDefaultBrush;
+            var labelText = new FormattedText(
+                WeekdayLabels[col],
+                CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                WeekdayTypeface,
+                11.5,
+                labelBrush,
+                pixelsPerDip);
+
+            double slotLeft = CalendarPopupTheme.ContentRect.Left + col * CalendarPopupTheme.GridColumnWidth;
+            double x = slotLeft + (CalendarPopupTheme.GridColumnWidth - labelText.Width) * 0.5;
+            double y = CalendarPopupTheme.WeekdayHeaderTop + (CalendarPopupTheme.WeekdayHeaderHeight - labelText.Height) * 0.5;
+            dc.DrawText(labelText, new Point(x, y));
+        }
+
+        dc.DrawLine(
+            _gridDividerPen,
+            new Point(CalendarPopupTheme.ContentRect.Left, CalendarPopupTheme.GridDividerY),
+            new Point(CalendarPopupTheme.ContentRect.Right, CalendarPopupTheme.GridDividerY));
+
+        DateTime today = DateTime.Today;
+        bool viewingTodayMonth = _displayedYear == today.Year && _displayedMonth == today.Month;
+        int firstDayOfWeek = (int)new DateTime(_displayedYear, _displayedMonth, 1).DayOfWeek;
+        int daysInMonth = DateTime.DaysInMonth(_displayedYear, _displayedMonth);
+
+        bool renderGlitter = _isGlitterActive && viewingTodayMonth;
+        double glitterElapsedSec = 0.0;
+        double glitterProgress = 0.0;
+        Rect todayCellRect = Rect.Empty;
+
+        if (renderGlitter)
+        {
+            glitterElapsedSec = (Stopwatch.GetTimestamp() - _glitterStartTicks) / (double)Stopwatch.Frequency;
+            glitterProgress = Math.Clamp(glitterElapsedSec / CalendarPopupTheme.GlitterDuration.TotalSeconds, 0.0, 1.0);
+            if (glitterProgress >= 1.0)
+            {
+                renderGlitter = false;
+            }
+            else
+            {
+                int todayCellIndex = GetCellIndexForDay(today.Day);
+                todayCellRect = CalendarPopupTheme.GetDayPillRect(
+                    todayCellIndex / CalendarPopupTheme.CalendarColumns,
+                    todayCellIndex % CalendarPopupTheme.CalendarColumns);
+
+                dc.PushClip(_bodyGeometry);
+                _glitterEffect.RenderBackGlow(dc, todayCellRect, glitterProgress);
+                dc.Pop();
+            }
+        }
+
+        for (int row = 0; row < CalendarPopupTheme.CalendarRows; row++)
+        {
+            for (int col = 0; col < CalendarPopupTheme.CalendarColumns; col++)
+            {
+                int cellIndex = row * CalendarPopupTheme.CalendarColumns + col;
+                int day = cellIndex - firstDayOfWeek + 1;
+                if (day < 1 || day > daysInMonth)
+                {
+                    continue;
+                }
+
+                Rect cellRect = CalendarPopupTheme.GetDayPillRect(row, col);
+                bool isSunday = col == 0;
+                bool isToday = viewingTodayMonth && day == today.Day;
+                bool isSelected = _selectedDate.HasValue
+                    && _selectedDate.Value.Year == _displayedYear
+                    && _selectedDate.Value.Month == _displayedMonth
+                    && _selectedDate.Value.Day == day;
+                bool isHovered = _hoveredDayCellIndex == cellIndex
+                    && (_pressedTarget == HitTarget.None || _pressedTarget == HitTarget.DayCell);
+                bool isPressed = _pressedTarget == HitTarget.DayCell
+                    && _pressedDayCellIndex == cellIndex
+                    && isHovered;
+
+                if (isToday)
+                {
+                    if (isSelected)
+                    {
+                        Color borderColor = renderGlitter
+                            ? CalendarPopupTheme.LerpColor(
+                                CalendarPopupTheme.TodayBrightGoldColor,
+                                CalendarPopupTheme.TodayAccentColor,
+                                glitterProgress)
+                            : CalendarPopupTheme.TodayAccentColor;
+
+                        var focusPen = Freeze(new Pen(Freeze(new SolidColorBrush(borderColor)), 1.75));
+                        dc.DrawRoundedRectangle(
+                            _todayFocusFillBrush,
+                            focusPen,
+                            cellRect,
+                            CalendarPopupTheme.DayPillCornerRadius,
+                            CalendarPopupTheme.DayPillCornerRadius);
+                    }
+                    else
+                    {
+                        dc.DrawRoundedRectangle(
+                            _todaySubtleFillBrush,
+                            _todaySubtleBorderPen,
+                            cellRect,
+                            CalendarPopupTheme.DayPillCornerRadius,
+                            CalendarPopupTheme.DayPillCornerRadius);
+                    }
+
+                    if (isHovered && !isPressed)
+                    {
+                        dc.DrawRoundedRectangle(
+                            _dayHoverFillBrush,
+                            null,
+                            cellRect,
+                            CalendarPopupTheme.DayPillCornerRadius,
+                            CalendarPopupTheme.DayPillCornerRadius);
+                    }
+
+                    if (renderGlitter)
+                    {
+                        _glitterEffect.RenderCellShimmer(dc, cellRect, glitterProgress);
+                    }
+                }
+                else if (isSelected)
+                {
+                    dc.DrawRoundedRectangle(
+                        _daySelectedFillBrush,
+                        _daySelectedBorderPen,
+                        cellRect,
+                        CalendarPopupTheme.DayPillCornerRadius,
+                        CalendarPopupTheme.DayPillCornerRadius);
+                }
+                else if (isPressed)
+                {
+                    dc.DrawRoundedRectangle(
+                        _dayPressedFillBrush,
+                        _dayHoverBorderPen,
+                        cellRect,
+                        CalendarPopupTheme.DayPillCornerRadius,
+                        CalendarPopupTheme.DayPillCornerRadius);
+                }
+                else if (isHovered)
+                {
+                    dc.DrawRoundedRectangle(
+                        _dayHoverFillBrush,
+                        _dayHoverBorderPen,
+                        cellRect,
+                        CalendarPopupTheme.DayPillCornerRadius,
+                        CalendarPopupTheme.DayPillCornerRadius);
+                }
+
+                Brush textBrush = isToday
+                    ? (isSelected ? _todayCreamWhiteBrush : _todayBrightGoldBrush)
+                    : isSunday
+                        ? _daySundayBrush
+                        : _dayDefaultBrush;
+
+                Typeface typeface = (isToday || isSelected) ? DayBoldTypeface : DayNormalTypeface;
+                var dayText = new FormattedText(
+                    day.ToString(CultureInfo.InvariantCulture),
+                    CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight,
+                    typeface,
+                    14.5,
+                    textBrush,
+                    pixelsPerDip);
+
+                double textX = cellRect.Left + (cellRect.Width - dayText.Width) * 0.5;
+                double textY = cellRect.Top + (cellRect.Height - dayText.Height) * 0.5;
+                dc.DrawText(dayText, new Point(textX, textY));
+            }
+        }
+
+        if (renderGlitter && !todayCellRect.IsEmpty)
+        {
+            dc.PushClip(_bodyGeometry);
+            _glitterEffect.RenderSparkles(dc, todayCellRect, glitterElapsedSec, glitterProgress);
+            dc.Pop();
+        }
+    }
+
+    private static ImageSource? LoadWatermarkImage()
+    {
+        try
+        {
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.UriSource = new Uri("pack://application:,,,/Assets/dotwpfgui.png", UriKind.Absolute);
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            return bitmap;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private void DrawBottomPillButton(

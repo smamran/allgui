@@ -2,5 +2,6 @@
 #define CPPGUI_RESOURCE_H
 
 #define IDI_CPPGUI_ICON 101
+#define IDR_CPPGUI_LOGO_PNG 201
 
 #endif

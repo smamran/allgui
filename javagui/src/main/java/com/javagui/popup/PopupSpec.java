@@ -102,6 +102,38 @@ public final class PopupSpec {
     public static final int PILL_HOVER_ANIM_MS = 140;
     public static final int ANIM_FRAME_DELAY_MS = 15;
 
+    // Crimson header lower-band controls (cleanly below grommets which end at y = 77)
+    public static final double HEADER_NAV_CENTER_Y = 100.0;
+    public static final double HEADER_NAV_BTN_SIZE = 26.0;
+    public static final double HEADER_PREV_X = 54.0;
+    public static final double HEADER_NAV_GAP = 6.0;
+    public static final double HEADER_YEAR_RIGHT_X = 402.0;
+
+    // Centered watermark inside dark body
+    public static final String WATERMARK_RESOURCE = "/com/javagui/popup/javagui.png";
+    public static final double WATERMARK_CENTER_X = CARD_RECT.getCenterX(); // 246.0
+    public static final double WATERMARK_CENTER_Y = 335.0;
+    public static final double WATERMARK_SIZE = 180.0;
+    public static final float WATERMARK_ALPHA = 0.12f;
+
+    // Calendar grid geometry inside CONTENT_RECT (56, 140, 380, 385)
+    public static final int CALENDAR_COLS = 7;
+    public static final int CALENDAR_ROWS = 6;
+    public static final double WEEKDAY_ROW_TOP = 142.0;
+    public static final double WEEKDAY_ROW_HEIGHT = 28.0;
+    public static final double WEEKDAY_DIVIDER_Y = 176.5;
+    public static final double GRID_TOP = 184.0;
+    public static final double GRID_BOTTOM = 520.0; // Leaves 23px clear gap above pill at y = 543
+    public static final double GRID_COL_WIDTH = CONTENT_RECT.width / CALENDAR_COLS;
+    public static final double GRID_ROW_HEIGHT = (GRID_BOTTOM - GRID_TOP) / CALENDAR_ROWS; // 56.0
+    public static final double DAY_CELL_PILL_WIDTH = 42.0;
+    public static final double DAY_CELL_PILL_HEIGHT = 40.0;
+    public static final double DAY_CELL_CORNER_RADIUS = 12.0;
+
+    // Today glitter fade-out animation (~60 fps over 1.8s)
+    public static final int GLITTER_FRAME_DELAY_MS = 16;
+    public static final double GLITTER_DURATION_MS = 1800.0;
+
     // Body colors
     public static final Color BODY_GRADIENT_TOP = new Color(0x13, 0x14, 0x18);
     public static final Color BODY_GRADIENT_BOTTOM = new Color(0x0B, 0x0C, 0x0F);
@@ -187,6 +219,34 @@ public final class PopupSpec {
     public static final Color PILL_SPECULAR_TRANSPARENT = new Color(255, 255, 255, 0);
     public static final Color PILL_OUTER_BORDER = new Color(130, 78, 0, 110);
     public static final Color PILL_TEXT_COLOR = new Color(0x1F, 0x15, 0x00);
+
+    // Header navigation & typography colors
+    public static final Color HEADER_TEXT_COLOR = new Color(255, 255, 255, 245);
+    public static final Color HEADER_YEAR_COLOR = new Color(255, 255, 255, 232);
+    public static final Color HEADER_TEXT_SHADOW = new Color(0, 0, 0, 70);
+    public static final Color NAV_HOVER_FILL = new Color(0, 0, 0, 55);
+    public static final Color NAV_HOVER_BORDER = new Color(255, 255, 255, 45);
+    public static final Color NAV_PRESSED_FILL = new Color(0, 0, 0, 95);
+    public static final Color NAV_ICON_NORMAL = new Color(255, 255, 255, 210);
+    public static final Color NAV_ICON_HOVER = new Color(255, 255, 255, 250);
+
+    // Calendar grid & Today glitter colors
+    public static final Color WEEKDAY_SUNDAY_COLOR = new Color(0xF8, 0x71, 0x71);
+    public static final Color WEEKDAY_REGULAR_COLOR = new Color(0x98, 0xA0, 0xB3);
+    public static final Color WEEKDAY_DIVIDER_COLOR = new Color(255, 255, 255, 16);
+    public static final Color DAY_SUNDAY_COLOR = new Color(0xF8, 0x71, 0x71);
+    public static final Color DAY_REGULAR_COLOR = new Color(0xF1, 0xF4, 0xF9);
+    public static final Color DAY_HOVER_FILL = new Color(255, 255, 255, 18);
+    public static final Color DAY_HOVER_BORDER = new Color(255, 255, 255, 38);
+    public static final Color DAY_SELECTED_FILL = new Color(255, 255, 255, 24);
+    public static final Color DAY_SELECTED_BORDER = new Color(255, 255, 255, 115);
+
+    public static final Color TODAY_AMBER = new Color(0xFF, 0xC1, 0x07);
+    public static final Color TODAY_AMBER_LIGHT = new Color(0xFF, 0xE2, 0x4D);
+    public static final Color TODAY_CORNSILK = new Color(0xFF, 0xF8, 0xDC);
+    public static final Color TODAY_PILL_FILL = new Color(0xFF, 0xC1, 0x07, 42);
+    public static final Color TODAY_PILL_FILL_HOVER = new Color(0xFF, 0xC1, 0x07, 60);
+    public static final Color TODAY_PILL_BORDER = new Color(0xFF, 0xC1, 0x07, 235);
 
     /**
      * Creates a closed shape with rounded top corners and square bottom corners.

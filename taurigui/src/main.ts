@@ -1,20 +1,35 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { defaultContentHooks } from "./popup/content";
+import tauriguiLogoUrl from "./assets/taurigui.png";
+import {
+  advanceGlitter,
+  createCalendarContentHooks,
+  createInitialCalendarState,
+  hitTestCalendarDay,
+  stepMonth,
+  stopGlitter,
+  triggerTodayJumpAndGlitter,
+} from "./popup/calendar";
+import { isPointInCircle, isPointInPill } from "./popup/geometry";
 import {
   CLOSE_CENTER_X,
   CLOSE_CENTER_Y,
   CLOSE_RADIUS,
+  CONTENT_RECT,
+  NEXT_BUTTON_RECT,
+  PILL_RADIUS,
+  PREV_BUTTON_RECT,
   WINDOW_HEIGHT,
   WINDOW_WIDTH,
   getPillRect,
   hitTestPopup,
+  isPointInHeaderNavButton,
   renderPopup,
 } from "./popup/renderer";
-import { isPointInCircle, isPointInPill } from "./popup/geometry";
 import type { HitTarget, Point, PopupOptions, PopupState } from "./popup/types";
-import { PILL_RADIUS } from "./popup/renderer";
 
 const HOVER_ANIMATION_MS = 140;
+
+type ActivePointerButton = "close" | "prevMonth" | "nextMonth" | "pill" | "content";
 
 export function mountPopup(
   canvas: HTMLCanvasElement,
@@ -27,23 +42,36 @@ export function mountPopup(
 
   const appWindow = getCurrentWindow();
   const pillLabel = options.pillLabel ?? "Today";
-  const contentHooks = options.contentHooks ?? defaultContentHooks;
+  const calendar = createInitialCalendarState();
+  const contentHooks =
+    options.contentHooks ?? createCalendarContentHooks(calendar);
+
+  const watermark = new Image();
+  let disposed = false;
 
   const state: PopupState = {
     closeHovered: false,
     closePressed: false,
+    prevHovered: false,
+    prevPressed: false,
+    nextHovered: false,
+    nextPressed: false,
     pillHovered: false,
     pillPressed: false,
     pillHoverProgress: 0,
     contentHovered: false,
+    viewYear: calendar.viewYear,
+    viewMonth: calendar.viewMonth,
+    watermarkImage: null,
   };
 
   let dpr = window.devicePixelRatio || 1;
   let needsRender = true;
   let rafId = 0;
   let lastFrameTime = performance.now();
-  let activePointerButton: "close" | "pill" | null = null;
+  let activePointerButton: ActivePointerButton | null = null;
   let activePointerId: number | null = null;
+  let pressedDay: number | null = null;
   let dpiMediaQuery: MediaQueryList | null = null;
 
   const syncCanvasScale = (): void => {
@@ -61,7 +89,7 @@ export function mountPopup(
 
   const onDpiChange = (): void => {
     syncCanvasScale();
-    renderPopup(ctx, dpr, state, pillLabel, contentHooks);
+    renderPopup(ctx, dpr, state, pillLabel, contentHooks, performance.now());
     watchDpi();
   };
 
@@ -95,12 +123,19 @@ export function mountPopup(
       needsRender = true;
     }
 
-    if (needsRender) {
-      needsRender = false;
-      renderPopup(ctx, dpr, state, pillLabel, contentHooks);
+    const wasGlittering = calendar.glitter.active;
+    const glitterRunning = advanceGlitter(calendar, now);
+    if (wasGlittering) {
+      // Render final clean frame when glitter transitions from active -> finished.
+      needsRender = true;
     }
 
-    if (state.pillHoverProgress !== targetHover) {
+    if (needsRender) {
+      needsRender = false;
+      renderPopup(ctx, dpr, state, pillLabel, contentHooks, now);
+    }
+
+    if (state.pillHoverProgress !== targetHover || glitterRunning) {
       rafId = requestAnimationFrame(tick);
     }
   };
@@ -108,6 +143,35 @@ export function mountPopup(
   const requestRedraw = (): void => {
     needsRender = true;
     scheduleFrame();
+  };
+
+  watermark.addEventListener("load", () => {
+    if (disposed) return;
+    state.watermarkImage = watermark;
+    requestRedraw();
+  });
+  watermark.src = tauriguiLogoUrl;
+  if (watermark.complete && watermark.naturalWidth > 0) {
+    state.watermarkImage = watermark;
+  }
+
+  const navigateMonth = (delta: number): void => {
+    const next = stepMonth(calendar.viewYear, calendar.viewMonth, delta);
+    calendar.viewYear = next.year;
+    calendar.viewMonth = next.month;
+    calendar.hoveredDay = null;
+    stopGlitter(calendar);
+    state.viewYear = next.year;
+    state.viewMonth = next.month;
+    requestRedraw();
+  };
+
+  const jumpToToday = (): void => {
+    triggerTodayJumpAndGlitter(calendar, performance.now());
+    state.viewYear = calendar.viewYear;
+    state.viewMonth = calendar.viewMonth;
+    requestRedraw();
+    options.onPillClick?.();
   };
 
   const getLocalPoint = (e: PointerEvent): Point => {
@@ -119,7 +183,13 @@ export function mountPopup(
   };
 
   const updateCursor = (target: HitTarget): void => {
-    if (target === "close" || target === "pill" || target === "content") {
+    if (
+      target === "close" ||
+      target === "prevMonth" ||
+      target === "nextMonth" ||
+      target === "pill" ||
+      target === "content"
+    ) {
       canvas.style.cursor = "pointer";
     } else {
       canvas.style.cursor = "default";
@@ -130,16 +200,27 @@ export function mountPopup(
     const changed =
       state.closeHovered ||
       state.closePressed ||
+      state.prevHovered ||
+      state.prevPressed ||
+      state.nextHovered ||
+      state.nextPressed ||
       state.pillHovered ||
       state.pillPressed ||
-      state.contentHovered;
+      state.contentHovered ||
+      calendar.hoveredDay !== null;
     state.closeHovered = false;
     state.closePressed = false;
+    state.prevHovered = false;
+    state.prevPressed = false;
+    state.nextHovered = false;
+    state.nextPressed = false;
     state.pillHovered = false;
     state.pillPressed = false;
     state.contentHovered = false;
+    calendar.hoveredDay = null;
     activePointerButton = null;
     activePointerId = null;
+    pressedDay = null;
     canvas.style.cursor = "default";
     if (changed) {
       requestRedraw();
@@ -159,20 +240,44 @@ export function mountPopup(
     const hit = hitTestPopup(pt, state, contentHooks);
 
     const nextCloseHovered =
-      activePointerButton === "pill" ? false : hit === "close";
+      activePointerButton === null || activePointerButton === "close"
+        ? hit === "close"
+        : false;
+    const nextPrevHovered =
+      activePointerButton === null || activePointerButton === "prevMonth"
+        ? hit === "prevMonth"
+        : false;
+    const nextNextHovered =
+      activePointerButton === null || activePointerButton === "nextMonth"
+        ? hit === "nextMonth"
+        : false;
     const nextPillHovered =
-      activePointerButton === "close" ? false : hit === "pill";
+      activePointerButton === null || activePointerButton === "pill"
+        ? hit === "pill"
+        : false;
     const nextContentHovered =
-      activePointerButton === null ? hit === "content" : false;
+      activePointerButton === null || activePointerButton === "content"
+        ? hit === "content"
+        : false;
+
+    const nextHoveredDay = nextContentHovered
+      ? hitTestCalendarDay(pt, CONTENT_RECT, calendar)
+      : null;
 
     if (
       state.closeHovered !== nextCloseHovered ||
+      state.prevHovered !== nextPrevHovered ||
+      state.nextHovered !== nextNextHovered ||
       state.pillHovered !== nextPillHovered ||
-      state.contentHovered !== nextContentHovered
+      state.contentHovered !== nextContentHovered ||
+      calendar.hoveredDay !== nextHoveredDay
     ) {
       state.closeHovered = nextCloseHovered;
+      state.prevHovered = nextPrevHovered;
+      state.nextHovered = nextNextHovered;
       state.pillHovered = nextPillHovered;
       state.contentHovered = nextContentHovered;
+      calendar.hoveredDay = nextHoveredDay;
       requestRedraw();
     }
 
@@ -195,6 +300,26 @@ export function mountPopup(
       return;
     }
 
+    if (hit === "prevMonth") {
+      activePointerButton = "prevMonth";
+      activePointerId = e.pointerId;
+      state.prevPressed = true;
+      state.prevHovered = true;
+      canvas.setPointerCapture(e.pointerId);
+      requestRedraw();
+      return;
+    }
+
+    if (hit === "nextMonth") {
+      activePointerButton = "nextMonth";
+      activePointerId = e.pointerId;
+      state.nextPressed = true;
+      state.nextHovered = true;
+      canvas.setPointerCapture(e.pointerId);
+      requestRedraw();
+      return;
+    }
+
     if (hit === "pill") {
       activePointerButton = "pill";
       activePointerId = e.pointerId;
@@ -205,8 +330,19 @@ export function mountPopup(
       return;
     }
 
+    if (hit === "content") {
+      const day = hitTestCalendarDay(pt, CONTENT_RECT, calendar);
+      if (day !== null) {
+        activePointerButton = "content";
+        activePointerId = e.pointerId;
+        pressedDay = day;
+        canvas.setPointerCapture(e.pointerId);
+      }
+      return;
+    }
+
     if (hit === "header") {
-      // Drag only inside the red header band (excluding the close button).
+      // Drag only inside the red header band (excluding `<`, `>`, and `x` buttons).
       void appWindow.startDragging();
     }
   };
@@ -222,7 +358,11 @@ export function mountPopup(
       canvas.releasePointerCapture(activePointerId);
     }
 
-    if (activePointerButton === "close") {
+    const button = activePointerButton;
+    activePointerButton = null;
+    activePointerId = null;
+
+    if (button === "close") {
       const insideClose = isPointInCircle(
         pt,
         CLOSE_CENTER_X,
@@ -231,8 +371,6 @@ export function mountPopup(
       );
       state.closePressed = false;
       state.closeHovered = insideClose;
-      activePointerButton = null;
-      activePointerId = null;
       requestRedraw();
 
       if (insideClose) {
@@ -241,7 +379,31 @@ export function mountPopup(
       return;
     }
 
-    if (activePointerButton === "pill") {
+    if (button === "prevMonth") {
+      const insidePrev = isPointInHeaderNavButton(pt, PREV_BUTTON_RECT);
+      state.prevPressed = false;
+      state.prevHovered = insidePrev;
+      requestRedraw();
+
+      if (insidePrev) {
+        navigateMonth(-1);
+      }
+      return;
+    }
+
+    if (button === "nextMonth") {
+      const insideNext = isPointInHeaderNavButton(pt, NEXT_BUTTON_RECT);
+      state.nextPressed = false;
+      state.nextHovered = insideNext;
+      requestRedraw();
+
+      if (insideNext) {
+        navigateMonth(1);
+      }
+      return;
+    }
+
+    if (button === "pill") {
       const insidePill = isPointInPill(
         pt,
         getPillRect(state.pillPressed),
@@ -249,12 +411,25 @@ export function mountPopup(
       );
       state.pillPressed = false;
       state.pillHovered = insidePill;
-      activePointerButton = null;
-      activePointerId = null;
       requestRedraw();
 
       if (insidePill) {
-        options.onPillClick?.();
+        jumpToToday();
+      }
+      return;
+    }
+
+    if (button === "content") {
+      const releasedDay = hitTestCalendarDay(pt, CONTENT_RECT, calendar);
+      const targetDay = pressedDay;
+      pressedDay = null;
+      if (releasedDay !== null && releasedDay === targetDay) {
+        calendar.focusedDate = {
+          year: calendar.viewYear,
+          month: calendar.viewMonth,
+          day: releasedDay,
+        };
+        requestRedraw();
       }
     }
   };
@@ -277,6 +452,12 @@ export function mountPopup(
     if (e.key === "Escape") {
       e.preventDefault();
       void closeWindowCleanly();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      navigateMonth(-1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      navigateMonth(1);
     }
   };
 
@@ -291,7 +472,7 @@ export function mountPopup(
 
   syncCanvasScale();
   watchDpi();
-  renderPopup(ctx, dpr, state, pillLabel, contentHooks);
+  renderPopup(ctx, dpr, state, pillLabel, contentHooks, performance.now());
 
   canvas.addEventListener("pointermove", onPointerMove);
   canvas.addEventListener("pointerdown", onPointerDown);
@@ -304,6 +485,7 @@ export function mountPopup(
   window.addEventListener("resize", onResize);
 
   return () => {
+    disposed = true;
     if (rafId !== 0) {
       cancelAnimationFrame(rafId);
       rafId = 0;

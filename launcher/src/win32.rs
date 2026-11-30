@@ -346,3 +346,151 @@ pub fn open_folder(path: &Path) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| format!("Failed to open Explorer: {e}"))
 }
+
+#[repr(C)]
+struct GdiplusStartupInput {
+    gdiplus_version: u32,
+    debug_event_callback: usize,
+    suppress_background_thread: i32,
+    suppress_external_codecs: i32,
+}
+
+#[repr(C)]
+struct GpRect {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+#[repr(C)]
+struct GpBitmapData {
+    width: u32,
+    height: u32,
+    stride: i32,
+    pixel_format: i32,
+    scan0: *const u8,
+    reserved: usize,
+}
+
+#[link(name = "gdiplus")]
+extern "system" {
+    fn GdiplusStartup(
+        token: *mut usize,
+        input: *const GdiplusStartupInput,
+        output: *mut core::ffi::c_void,
+    ) -> i32;
+    fn GdiplusShutdown(token: usize);
+    fn GdipCreateBitmapFromFile(
+        filename: *const u16,
+        bitmap: *mut *mut core::ffi::c_void,
+    ) -> i32;
+    fn GdipGetImageWidth(image: *mut core::ffi::c_void, width: *mut u32) -> i32;
+    fn GdipGetImageHeight(image: *mut core::ffi::c_void, height: *mut u32) -> i32;
+    fn GdipBitmapLockBits(
+        bitmap: *mut core::ffi::c_void,
+        rect: *const GpRect,
+        flags: u32,
+        format: i32,
+        locked_bitmap_data: *mut GpBitmapData,
+    ) -> i32;
+    fn GdipBitmapUnlockBits(
+        bitmap: *mut core::ffi::c_void,
+        locked_bitmap_data: *mut GpBitmapData,
+    ) -> i32;
+    fn GdipDisposeImage(image: *mut core::ffi::c_void) -> i32;
+}
+
+/// Decodes a PNG (or other GDI+-supported image) from disk into unmultiplied RGBA bytes.
+pub fn load_png_rgba(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    use std::os::windows::ffi::OsStrExt;
+
+    if !path.is_file() {
+        return None;
+    }
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    unsafe {
+        let mut token: usize = 0;
+        let input = GdiplusStartupInput {
+            gdiplus_version: 1,
+            debug_event_callback: 0,
+            suppress_background_thread: 0,
+            suppress_external_codecs: 0,
+        };
+        if GdiplusStartup(&mut token, &input, std::ptr::null_mut()) != 0 {
+            return None;
+        }
+
+        let mut result = None;
+        let mut bitmap: *mut core::ffi::c_void = std::ptr::null_mut();
+        if GdipCreateBitmapFromFile(wide.as_ptr(), &mut bitmap) == 0 && !bitmap.is_null() {
+            let mut w: u32 = 0;
+            let mut h: u32 = 0;
+            if GdipGetImageWidth(bitmap, &mut w) == 0
+                && GdipGetImageHeight(bitmap, &mut h) == 0
+                && w > 0
+                && h > 0
+            {
+                let rect = GpRect {
+                    x: 0,
+                    y: 0,
+                    width: w as i32,
+                    height: h as i32,
+                };
+                let mut data = GpBitmapData {
+                    width: 0,
+                    height: 0,
+                    stride: 0,
+                    pixel_format: 0,
+                    scan0: std::ptr::null(),
+                    reserved: 0,
+                };
+                const IMAGE_LOCK_MODE_READ: u32 = 1;
+                const PIXEL_FORMAT_32BPP_ARGB: i32 = 0x0026_200A;
+                if GdipBitmapLockBits(
+                    bitmap,
+                    &rect,
+                    IMAGE_LOCK_MODE_READ,
+                    PIXEL_FORMAT_32BPP_ARGB,
+                    &mut data,
+                ) == 0
+                {
+                    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+                    for y in 0..h {
+                        let row = data.scan0.offset((y as isize) * (data.stride as isize));
+                        let slice = std::slice::from_raw_parts(row, (w * 4) as usize);
+                        for px in slice.chunks_exact(4) {
+                            rgba.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                        }
+                    }
+                    GdipBitmapUnlockBits(bitmap, &mut data);
+                    result = Some((w, h, rgba));
+                }
+            }
+            GdipDisposeImage(bitmap);
+        }
+
+        GdiplusShutdown(token);
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_png_rgba_decodes_logo_file() {
+        let logo_path = Path::new("assets/logo/cgui.png");
+        let (w, h, rgba) = load_png_rgba(logo_path).expect("cgui.png should decode");
+        assert_eq!((w, h), (128, 128));
+        assert_eq!(rgba.len(), 128 * 128 * 4);
+        assert!(rgba.chunks_exact(4).any(|px| px[3] > 0));
+    }
+}

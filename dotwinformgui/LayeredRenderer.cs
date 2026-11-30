@@ -14,20 +14,22 @@ namespace DotWinFormGui;
 internal sealed unsafe class LayeredRenderer : IDisposable
 {
     private readonly IntPtr _memDc;
-    private readonly IntPtr _hBitmap;
-    private readonly IntPtr _bits;
+    private IntPtr _hBitmap;
+    private IntPtr _bits;
     private bool _disposed;
 
-    public int Width { get; }
-    public int Height { get; }
+    public int Width { get; private set; }
+    public int Height { get; private set; }
+    public float Scale { get; private set; }
 
-    public LayeredRenderer(int width, int height)
+    public LayeredRenderer(int width, int height, float scale = 1.0f)
     {
         if (width <= 0 || height <= 0)
             throw new ArgumentOutOfRangeException(nameof(width), "Surface dimensions must be positive.");
+        if (scale <= 0f || float.IsNaN(scale) || float.IsInfinity(scale))
+            throw new ArgumentOutOfRangeException(nameof(scale), "Scale factor must be positive.");
 
-        Width = width;
-        Height = height;
+        Scale = scale;
 
         IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
         if (screenDc == IntPtr.Zero)
@@ -38,7 +40,49 @@ internal sealed unsafe class LayeredRenderer : IDisposable
             _memDc = NativeMethods.CreateCompatibleDC(screenDc);
             if (_memDc == IntPtr.Zero)
                 throw new InvalidOperationException("Failed to create compatible memory DC.");
+        }
+        finally
+        {
+            NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+        }
 
+        try
+        {
+            AllocateSurface(width, height);
+        }
+        catch
+        {
+            NativeMethods.DeleteDC(_memDc);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Updates the target DPI scale and reallocates the DIB section if physical dimensions changed.
+    /// </summary>
+    public void Resize(int width, int height, float scale)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (width <= 0 || height <= 0)
+            throw new ArgumentOutOfRangeException(nameof(width), "Surface dimensions must be positive.");
+        if (scale <= 0f || float.IsNaN(scale) || float.IsInfinity(scale))
+            throw new ArgumentOutOfRangeException(nameof(scale), "Scale factor must be positive.");
+
+        Scale = scale;
+        if (width == Width && height == Height)
+            return;
+
+        AllocateSurface(width, height);
+    }
+
+    private void AllocateSurface(int width, int height)
+    {
+        IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
+        if (screenDc == IntPtr.Zero)
+            throw new InvalidOperationException("Failed to acquire screen DC.");
+
+        try
+        {
             var bmi = new NativeMethods.BITMAPINFO
             {
                 bmiHeader = new NativeMethods.BITMAPINFOHEADER
@@ -53,19 +97,28 @@ internal sealed unsafe class LayeredRenderer : IDisposable
                 }
             };
 
-            _hBitmap = NativeMethods.CreateDIBSection(
+            IntPtr newBitmap = NativeMethods.CreateDIBSection(
                 screenDc,
                 ref bmi,
                 NativeMethods.DIB_RGB_COLORS,
-                out _bits,
+                out IntPtr newBits,
                 IntPtr.Zero,
                 0);
 
-            if (_hBitmap == IntPtr.Zero || _bits == IntPtr.Zero)
+            if (newBitmap == IntPtr.Zero || newBits == IntPtr.Zero)
             {
-                NativeMethods.DeleteDC(_memDc);
+                if (newBitmap != IntPtr.Zero)
+                    NativeMethods.DeleteObject(newBitmap);
                 throw new InvalidOperationException("Failed to allocate 32-bit DIB section.");
             }
+
+            if (_hBitmap != IntPtr.Zero)
+                NativeMethods.DeleteObject(_hBitmap);
+
+            _hBitmap = newBitmap;
+            _bits = newBits;
+            Width = width;
+            Height = height;
         }
         finally
         {
@@ -98,15 +151,20 @@ internal sealed unsafe class LayeredRenderer : IDisposable
         NativeMemory.Clear((void*)_bits, byteCount);
 
         using (var surface = new Bitmap(Width, Height, Width * 4, PixelFormat.Format32bppPArgb, _bits))
-        using (var g = Graphics.FromImage(surface))
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.CompositingQuality = CompositingQuality.HighQuality;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            g.CompositingMode = CompositingMode.SourceOver;
+            surface.SetResolution(96f, 96f);
+            using (var g = Graphics.FromImage(surface))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.CompositingQuality = CompositingQuality.HighQuality;
+                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                g.CompositingMode = CompositingMode.SourceOver;
+                if (Math.Abs(Scale - 1.0f) > 0.0001f)
+                    g.ScaleTransform(Scale, Scale);
 
-            draw(g);
+                draw(g);
+            }
         }
 
         ValidatePremultipliedArgb();

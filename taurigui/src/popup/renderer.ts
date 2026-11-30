@@ -1,3 +1,4 @@
+import { MONTH_NAMES } from "./calendar";
 import {
   bottomRoundedRectPath,
   hexToRgb,
@@ -31,6 +32,30 @@ export const CLOSE_BUTTON_RECT: Rect = {
 export const CLOSE_CENTER_X = CLOSE_BUTTON_RECT.x + CLOSE_BUTTON_RECT.w / 2; // 428
 export const CLOSE_CENTER_Y = CLOSE_BUTTON_RECT.y + CLOSE_BUTTON_RECT.h / 2; // 74
 export const CLOSE_RADIUS = 14.0;
+
+// Lower band of crimson header (y = 78..120, cleanly below grommets ending at y = 77)
+export const HEADER_NAV_CENTER_Y = 100;
+export const HEADER_NAV_RADIUS = 13.0;
+export const PREV_BUTTON_RECT: Rect = {
+  x: 54,
+  y: HEADER_NAV_CENTER_Y - 13, // 87
+  w: 26,
+  h: 26,
+};
+export const NEXT_BUTTON_RECT: Rect = {
+  x: 208,
+  y: HEADER_NAV_CENTER_Y - 13, // 87
+  w: 26,
+  h: 26,
+};
+const MONTH_LABEL_CENTER_X = 144;
+const MONTH_LABEL_MAX_WIDTH = 120;
+const YEAR_RIGHT_X = 404;
+
+const WATERMARK_CENTER_X = 246;
+const WATERMARK_CENTER_Y = 335;
+const WATERMARK_SIZE = 180;
+const WATERMARK_ALPHA = 0.12;
 
 export const PILL_BASE_RECT: Rect = {
   x: CARD_RECT.x + CARD_RECT.w / 2 - 188 / 2, // 152
@@ -71,6 +96,15 @@ export function getPillRect(pressed: boolean): Rect {
   };
 }
 
+export function isPointInHeaderNavButton(pt: Point, rect: Rect): boolean {
+  return isPointInCircle(
+    pt,
+    rect.x + rect.w / 2,
+    rect.y + rect.h / 2,
+    HEADER_NAV_RADIUS,
+  );
+}
+
 /** Hit-test interactive targets strictly within their visible geometry. */
 export function hitTestPopup(
   pt: Point,
@@ -79,6 +113,14 @@ export function hitTestPopup(
 ): HitTarget {
   if (isPointInCircle(pt, CLOSE_CENTER_X, CLOSE_CENTER_Y, CLOSE_RADIUS)) {
     return "close";
+  }
+
+  if (isPointInHeaderNavButton(pt, PREV_BUTTON_RECT)) {
+    return "prevMonth";
+  }
+
+  if (isPointInHeaderNavButton(pt, NEXT_BUTTON_RECT)) {
+    return "nextMonth";
   }
 
   const activePillRect = getPillRect(state.pillPressed);
@@ -123,9 +165,33 @@ function drawCardDropShadow(ctx: CanvasRenderingContext2D): void {
   }
 }
 
+function drawWatermarkLogo(
+  ctx: CanvasRenderingContext2D,
+  watermark: HTMLImageElement | null,
+): void {
+  if (!watermark || !watermark.complete || watermark.naturalWidth === 0) {
+    return;
+  }
+
+  ctx.save();
+  ctx.globalAlpha = WATERMARK_ALPHA;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(
+    watermark,
+    WATERMARK_CENTER_X - WATERMARK_SIZE / 2,
+    WATERMARK_CENTER_Y - WATERMARK_SIZE / 2,
+    WATERMARK_SIZE,
+    WATERMARK_SIZE,
+  );
+  ctx.restore();
+}
+
 function drawDarkBody(
   ctx: CanvasRenderingContext2D,
+  state: PopupState,
   contentHooks: ContentHooks,
+  now: number,
 ): void {
   const { x, y, w, h } = BODY_RECT;
   const right = x + w;
@@ -176,12 +242,12 @@ function drawDarkBody(
   ctx.strokeStyle = rgba255(255, 255, 255, 20);
   ctx.stroke();
 
-  // Modular content hook clipped inside contentRect
+  // Watermark & calendar content clipped to the rounded dark card body
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(CONTENT_RECT.x, CONTENT_RECT.y, CONTENT_RECT.w, CONTENT_RECT.h);
+  bottomRoundedRectPath(ctx, x, y, w, h, CARD_RADIUS);
   ctx.clip();
-  contentHooks.paintContent(ctx, CONTENT_RECT);
+  drawWatermarkLogo(ctx, state.watermarkImage);
+  contentHooks.paintContent(ctx, CONTENT_RECT, now);
   ctx.restore();
 }
 
@@ -221,6 +287,100 @@ function drawRedHeader(ctx: CanvasRenderingContext2D): void {
   ctx.lineWidth = 1.2;
   ctx.strokeStyle = rgba255(0, 0, 0, 165);
   ctx.stroke();
+}
+
+function drawHeaderArrowButton(
+  ctx: CanvasRenderingContext2D,
+  rect: Rect,
+  direction: "prev" | "next",
+  hovered: boolean,
+  pressed: boolean,
+): void {
+  const cx = rect.x + rect.w / 2;
+  const cy = rect.y + rect.h / 2;
+
+  if (pressed) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, HEADER_NAV_RADIUS, 0, Math.PI * 2);
+    ctx.fillStyle = rgba255(0, 0, 0, 90);
+    ctx.fill();
+  } else if (hovered) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, HEADER_NAV_RADIUS, 0, Math.PI * 2);
+    ctx.fillStyle = rgba255(0, 0, 0, 50);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, HEADER_NAV_RADIUS - 0.5, 0, Math.PI * 2);
+    ctx.lineWidth = 1.0;
+    ctx.strokeStyle = rgba255(255, 255, 255, 48);
+    ctx.stroke();
+  }
+
+  const shiftY = pressed ? 0.5 : 0;
+  const chevronHalfW = 3.2;
+  const chevronHalfH = 5.2;
+  const tipOffset = direction === "prev" ? -chevronHalfW : chevronHalfW;
+  const wingOffset = -tipOffset;
+
+  ctx.beginPath();
+  ctx.moveTo(cx + wingOffset, cy - chevronHalfH + shiftY);
+  ctx.lineTo(cx + tipOffset, cy + shiftY);
+  ctx.lineTo(cx + wingOffset, cy + chevronHalfH + shiftY);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 2.0;
+  ctx.strokeStyle = rgba255(255, 255, 255, pressed ? 250 : hovered ? 245 : 210);
+  ctx.stroke();
+}
+
+function drawHeaderCalendarControls(
+  ctx: CanvasRenderingContext2D,
+  state: PopupState,
+): void {
+  drawHeaderArrowButton(
+    ctx,
+    PREV_BUTTON_RECT,
+    "prev",
+    state.prevHovered,
+    state.prevPressed,
+  );
+  drawHeaderArrowButton(
+    ctx,
+    NEXT_BUTTON_RECT,
+    "next",
+    state.nextHovered,
+    state.nextPressed,
+  );
+
+  const monthName = MONTH_NAMES[state.viewMonth] ?? "";
+  const yearLabel = String(state.viewYear);
+
+  ctx.save();
+  ctx.shadowColor = "rgba(0, 0, 0, 0.35)";
+  ctx.shadowBlur = 2;
+  ctx.shadowOffsetY = 1;
+
+  // Left: bold uppercase month name centered between `<` and `>`
+  ctx.font = '700 17px "Segoe UI", system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = "#FFFFFF";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(
+    monthName,
+    MONTH_LABEL_CENTER_X,
+    HEADER_NAV_CENTER_Y + 0.5,
+    MONTH_LABEL_MAX_WIDTH,
+  );
+
+  // Right: large bold 4-digit year clear of the top-right `x` close button
+  ctx.font = '700 22px "Segoe UI", system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = "#FFFFFF";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  ctx.fillText(yearLabel, YEAR_RIGHT_X, HEADER_NAV_CENTER_Y + 0.5);
+
+  ctx.restore();
 }
 
 function drawBindingRings(ctx: CanvasRenderingContext2D): void {
@@ -498,13 +658,15 @@ export function renderPopup(
   state: PopupState,
   pillLabel: string,
   contentHooks: ContentHooks,
+  now: number = performance.now(),
 ): void {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
 
   drawCardDropShadow(ctx);
-  drawDarkBody(ctx, contentHooks);
+  drawDarkBody(ctx, state, contentHooks, now);
   drawRedHeader(ctx);
+  drawHeaderCalendarControls(ctx, state);
   drawBindingRings(ctx);
   drawCloseButton(ctx, state.closeHovered, state.closePressed);
   drawPillButton(ctx, pillLabel, state);

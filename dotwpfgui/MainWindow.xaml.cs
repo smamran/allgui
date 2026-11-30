@@ -55,9 +55,11 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Invoked when the bottom yellow pill button is activated.
+    /// Jumps back to the current local month/year, focuses today's cell, and triggers the golden glitter burst.
     /// </summary>
     protected virtual void OnActionButtonClick()
     {
+        CardSurface.JumpToToday(triggerGlitter: true);
         ActionButtonClicked?.Invoke(this, EventArgs.Empty);
     }
 
