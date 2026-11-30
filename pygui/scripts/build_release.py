@@ -66,31 +66,109 @@ def find_vcvars64() -> str | None:
     return None
 
 
+_VS_RESET_PREFIXES = (
+    "VSCMD_",
+    "__VSCMD_",
+    "__VCVARS",
+    "VCTOOLS",
+    "WINDOWSSDK",
+)
+_VS_RESET_KEYS = {
+    "VSINSTALLDIR",
+    "VCINSTALLDIR",
+    "DEVENVDIR",
+    "INCLUDE",
+    "LIB",
+    "LIBPATH",
+    "EXTERNAL_INCLUDE",
+    "PLATFORM",
+    "PREFERREDTOOLARCHITECTURE",
+}
+
+
+def _normalize_env_dict(raw_env: dict[str, str]) -> dict[str, str]:
+    """Normalize PATH key casing in a plain dict copy of process environment."""
+    out: dict[str, str] = {}
+    for k, v in raw_env.items():
+        if k.upper() == "PATH":
+            out["PATH"] = v
+        else:
+            out[k] = v
+    return out
+
+
+def _clean_vs_env(raw_env: dict[str, str]) -> dict[str, str]:
+    """Strip inherited VS/VC/SDK variables so vcvars64.bat performs a fresh x64 init."""
+    cleaned: dict[str, str] = {}
+    for k, v in _normalize_env_dict(raw_env).items():
+        ku = k.upper()
+        if ku in _VS_RESET_KEYS or any(ku.startswith(p) for p in _VS_RESET_PREFIXES):
+            continue
+        cleaned[k] = v
+    return cleaned
+
+
+def _is_x64_msvc_env(env: dict[str, str]) -> bool:
+    """Return True when INCLUDE, LIB, rc.exe, and an x64-targeting cl.exe are configured."""
+    if not (env.get("INCLUDE") and env.get("LIB")):
+        return False
+    if not shutil.which("rc.exe", path=env.get("PATH")):
+        return False
+    cl_path = shutil.which("cl.exe", path=env.get("PATH"))
+    if not cl_path:
+        return False
+    target_dir = os.path.basename(os.path.dirname(cl_path)).lower()
+    tgt_arch = env.get("VSCMD_ARG_TGT_ARCH", "").lower()
+    return target_dir == "x64" and (not tgt_arch or tgt_arch == "x64")
+
+
 def get_msvc_env() -> dict[str, str]:
     """Return an environment dictionary with x64 MSVC/Windows SDK INCLUDE/LIB/PATH configured."""
-    env = os.environ.copy()
-    if env.get("INCLUDE") and env.get("LIB") and shutil.which("rc.exe") and shutil.which("cl.exe"):
+    env = _normalize_env_dict(os.environ)
+    if _is_x64_msvc_env(env):
         return env
 
     vcvars = find_vcvars64()
     if not vcvars:
         return env
 
+    clean_env = _clean_vs_env(env)
     out = subprocess.check_output(
-        f'cmd /s /c ""{vcvars}" >nul 2>&1 && set"',
+        f'cmd.exe /d /s /c ""{vcvars}" >nul 2>&1 && set"',
         shell=True,
+        env=clean_env,
         text=True,
         encoding="utf-8",
         errors="replace",
     )
+    merged: dict[str, str] = {}
     for line in out.splitlines():
         if "=" in line:
             k, v = line.split("=", 1)
-            env[k] = v
-    return env
+            if k.upper() == "PATH":
+                merged["PATH"] = v
+            else:
+                merged[k] = v
+    return merged
 
 
 def find_vs_tool(name: str, env: dict[str, str]) -> str:
+    lower = name.lower()
+    if lower == "cl.exe":
+        vc_tools = env.get("VCToolsInstallDir") or env.get("VCTOOLSINSTALLDIR")
+        if vc_tools:
+            for host in ("Hostx64", "HostX64", "Hostx86", "HostX86"):
+                candidate = os.path.join(vc_tools, "bin", host, "x64", "cl.exe")
+                if os.path.isfile(candidate):
+                    return candidate
+    elif lower == "rc.exe":
+        sdk_dir = env.get("WindowsSdkDir") or env.get("WINDOWSSDKDIR")
+        sdk_ver = (env.get("WindowsSDKVersion") or env.get("WINDOWSSDKVERSION") or "").rstrip("\\/")
+        if sdk_dir and sdk_ver:
+            candidate = os.path.join(sdk_dir, "bin", sdk_ver, "x64", "rc.exe")
+            if os.path.isfile(candidate):
+                return candidate
+
     found = shutil.which(name, path=env.get("PATH"))
     if found:
         return found
