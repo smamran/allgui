@@ -1,6 +1,10 @@
 # allgui
 
-A collection of 11 parallel desktop GUI implementations of the same frameless, per-pixel transparent popup window (`492 × 622` outer canvas wrapping a `420 × 520` bound-card shell with soft drop shadows, glossy crimson header, metallic binding rings, and an overlapping amber pill button) across different languages, runtimes, and rendering stacks.
+A collection of 11 parallel desktop GUI implementations of the same frameless, per-pixel transparent popup window (`492 × 622` outer canvas wrapping a `420 × 520` bound-card shell with soft drop shadows, glossy crimson header, metallic binding rings, close button, and an overlapping amber `Today` pill button) across different languages, runtimes, and rendering stacks.
+
+## Preview
+
+![Frameless transparent popup GUI](gui.png)
 
 ## Implementations
 
@@ -13,7 +17,7 @@ A collection of 11 parallel desktop GUI implementations of the same frameless, p
 | [`dotwpfgui/`](dotwpfgui/) | C# (.NET 11) | WinForms (`appcs11win`) + `[LibraryImport]` Win32 + GDI+ | `cd dotwpfgui && dotnet build -c Release && dotnet run -c Release` |
 | [`gogui/`](gogui/) | Go 1.26 | Win32 (`UpdateLayeredWindow`) + custom CPU 2D renderer (`gfx.Canvas`) | `cd gogui && go build -ldflags="-H windowsgui" -o appgocute.exe . && .\appgocute.exe` |
 | [`javagui/`](javagui/) | Java 25+ | Swing (`PERPIXEL_TRANSLUCENT`) + Java 2D (`Graphics2D`, Maven) | `cd javagui && mvn package && java -jar target/frameless-popup-1.0.0.jar` |
-| [`pygui/`](pygui/) | Python 3.11+ (stdlib) | `ctypes` Win32 (`UpdateLayeredWindow`) + GDI+ | `cd pygui && $env:PYTHONPATH="src"; python -m appcutepy` |
+| [`pygui/`](pygui/) | Python 3.11+ (stdlib) | `ctypes` Win32 (`UpdateLayeredWindow`) + GDI+ | `cd pygui && set PYTHONPATH=src && python -m appcutepy` |
 | [`qtgui/`](qtgui/) | C++17 | Qt 6 Widgets (`FramelessWindowHint` + `WA_TranslucentBackground`, CMake) | `cd qtgui && cmake --preset llvm-mingw-release && cmake --build --preset llvm-mingw-release && .\build\release\qtgui.exe` |
 | [`rustgui/`](rustgui/) | Rust (2021) | `winit` + `tiny-skia` + `fontdue` + `windows-sys` | `cd rustgui && cargo build --release && cargo run --release` |
 | [`taurigui/`](taurigui/) | TypeScript + Rust | Tauri 2.0 + Vite (`transparent` frameless WebView) | `cd taurigui && npm install && npm run tauri dev` |
