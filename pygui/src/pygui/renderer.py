@@ -46,7 +46,9 @@ from .win32 import (
     StringAlignmentCenter,
     StringAlignmentFar,
     check_gp,
+    current_gdiplus_session_gen,
     gdiplus,
+    is_gdiplus_active,
 )
 
 
@@ -122,7 +124,7 @@ ContentPainter = Callable[[GdipCanvas, RectF, PopupRenderState], None]
 
 
 class PopupRenderer:
-    """Renders the layered popup surface in exact back-to-front visual order."""
+    """Renders the layered popup surface in exact back-to-front visual order with layer caching."""
 
     def __init__(
         self,
@@ -136,18 +138,67 @@ class PopupRenderer:
         self._logo_image: GdipLoadedImage | None = None
         self._logo_loaded: bool = False
 
+        # Offscreen layer caches (invalidated automatically on DPI, session, or state changes).
+        self._base_cache: PremultipliedDIBSurface | None = None
+        self._base_key: tuple[object, ...] | None = None
+        self._base_version: int = 0
+
+        self._back_cache: PremultipliedDIBSurface | None = None
+        self._back_key: tuple[object, ...] | None = None
+
+        self._top_chrome_cache: PremultipliedDIBSurface | None = None
+        self._top_chrome_key: tuple[object, ...] | None = None
+
+        self._pill_shadow_cache: PremultipliedDIBSurface | None = None
+        self._pill_shadow_key: tuple[object, ...] | None = None
+        self._pill_shadow_version: int = 0
+
+        self._pill_cache: PremultipliedDIBSurface | None = None
+        self._pill_key: tuple[object, ...] | None = None
+        self._pill_origin: tuple[int, int] = (0, 0)
+
     @property
     def uses_custom_content(self) -> bool:
         return self.content_delegate is not None or self.paint_content_fn is not None
 
+    @staticmethod
+    def _dispose_surface(surface: PremultipliedDIBSurface | None) -> None:
+        if surface is not None:
+            surface.dispose()
+
     def dispose(self) -> None:
-        """Release cached GDI+ bitmap resources before GdiplusShutdown."""
+        """Release cached GDI+ and offscreen DIB resources."""
+        self._dispose_surface(self._base_cache)
+        self._base_cache = None
+        self._base_key = None
+
+        self._dispose_surface(self._back_cache)
+        self._back_cache = None
+        self._back_key = None
+
+        self._dispose_surface(self._top_chrome_cache)
+        self._top_chrome_cache = None
+        self._top_chrome_key = None
+
+        self._dispose_surface(self._pill_shadow_cache)
+        self._pill_shadow_cache = None
+        self._pill_shadow_key = None
+
+        self._dispose_surface(self._pill_cache)
+        self._pill_cache = None
+        self._pill_key = None
+
         if self._logo_image is not None:
             self._logo_image.dispose()
             self._logo_image = None
         self._logo_loaded = False
 
     def _ensure_logo_image(self) -> GdipLoadedImage | None:
+        session_gen = current_gdiplus_session_gen()
+        if self._logo_image is not None and (not is_gdiplus_active() or self._logo_image.session_gen != session_gen):
+            self._logo_image.dispose()
+            self._logo_image = None
+            self._logo_loaded = False
         if not self._logo_loaded:
             self._logo_loaded = True
             data = load_logo_png_bytes()
@@ -155,44 +206,310 @@ class PopupRenderer:
                 self._logo_image = GdipLoadedImage.from_bytes(data)
         return self._logo_image
 
-    def render(self, surface: PremultipliedDIBSurface, state: PopupRenderState, scale: float = 1.0) -> None:
-        """Clear surface to alpha=0 and paint all anti-aliased layers at the given DPI scale."""
-        if scale <= 0.0:
-            raise ValueError(f"scale must be positive, got {scale!r}")
-        surface.clear(0x00000000)
-        canvas = GdipCanvas(surface.gp_graphics)
-        layout = self.config.layout
-        theme = self.config.theme
+    @staticmethod
+    def _reuse_or_create_surface(
+        current: PremultipliedDIBSurface | None,
+        width: int,
+        height: int,
+        session_gen: int,
+    ) -> PremultipliedDIBSurface:
+        if (
+            current is not None
+            and current.width == width
+            and current.height == height
+            and current.session_gen == session_gen
+            and is_gdiplus_active()
+        ):
+            return current
+        if current is not None:
+            current.dispose()
+        return PremultipliedDIBSurface.create(width, height)
 
-        scaled = abs(scale - 1.0) > 1e-6
-        if scaled:
+    @staticmethod
+    def _apply_world_transform(
+        gp_graphics: ctypes.c_void_p,
+        scale: float,
+        offset_x: int = 0,
+        offset_y: int = 0,
+    ) -> bool:
+        transformed = False
+        if offset_x != 0 or offset_y != 0:
+            check_gp(
+                gdiplus.GdipTranslateWorldTransform(
+                    gp_graphics,
+                    REAL(-offset_x),
+                    REAL(-offset_y),
+                    MatrixOrderPrepend,
+                ),
+                "GdipTranslateWorldTransform",
+            )
+            transformed = True
+        if abs(scale - 1.0) > 1e-6:
             check_gp(
                 gdiplus.GdipScaleWorldTransform(
-                    surface.gp_graphics,
+                    gp_graphics,
                     REAL(scale),
                     REAL(scale),
                     MatrixOrderPrepend,
                 ),
                 "GdipScaleWorldTransform",
             )
+            transformed = True
+        return transformed
+
+    def _ensure_base_cache(
+        self,
+        phys_w: int,
+        phys_h: int,
+        scale: float,
+        session_gen: int,
+    ) -> PremultipliedDIBSurface:
+        layout = self.config.layout
+        theme = self.config.theme
+        key = (
+            phys_w,
+            phys_h,
+            scale,
+            self.uses_custom_content,
+            self.config.watermark_alpha,
+            id(layout),
+            id(theme),
+            session_gen,
+        )
+        if self._base_cache is not None and self._base_key == key and self._base_cache.session_gen == session_gen:
+            return self._base_cache
+
+        cache = self._reuse_or_create_surface(self._base_cache, phys_w, phys_h, session_gen)
+        self._base_cache = cache
+        cache.clear(0x00000000)
+        canvas = GdipCanvas(cache.gp_graphics)
+        transformed = self._apply_world_transform(cache.gp_graphics, scale)
         try:
             self._draw_card_drop_shadow(canvas, layout)
             self._draw_dark_body(canvas, layout, theme)
-            if self.uses_custom_content:
-                self._draw_content_hook(canvas, layout, state)
-            else:
+            if not self.uses_custom_content:
                 self._draw_watermark_logo(canvas, layout)
-                self._draw_calendar_grid(canvas, layout, theme, state)
-                self._draw_glitter_overlay(canvas, layout, theme, state)
+        finally:
+            if transformed:
+                gdiplus.GdipResetWorldTransform(cache.gp_graphics)
+        cache.flush()
+        self._base_key = key
+        self._base_version += 1
+        return cache
+
+    def _ensure_back_cache(
+        self,
+        phys_w: int,
+        phys_h: int,
+        scale: float,
+        state: PopupRenderState,
+        session_gen: int,
+    ) -> PremultipliedDIBSurface:
+        base = self._ensure_base_cache(phys_w, phys_h, scale, session_gen)
+        key = (
+            self._base_version,
+            state.display_year,
+            state.display_month,
+            state.today_date,
+            state.selected_date,
+            state.hovered_day,
+            state.glitter_active,
+        )
+        if self._back_cache is not None and self._back_key == key and self._back_cache.session_gen == session_gen:
+            return self._back_cache
+
+        cache = self._reuse_or_create_surface(self._back_cache, phys_w, phys_h, session_gen)
+        self._back_cache = cache
+        cache.copy_from(base)
+        canvas = GdipCanvas(cache.gp_graphics)
+        transformed = self._apply_world_transform(cache.gp_graphics, scale)
+        try:
+            self._draw_calendar_grid(canvas, self.config.layout, self.config.theme, state)
+        finally:
+            if transformed:
+                gdiplus.GdipResetWorldTransform(cache.gp_graphics)
+        cache.flush()
+        self._back_key = key
+        return cache
+
+    def _ensure_top_chrome_cache(
+        self,
+        phys_w: int,
+        phys_h: int,
+        scale: float,
+        state: PopupRenderState,
+        session_gen: int,
+    ) -> PremultipliedDIBSurface:
+        layout = self.config.layout
+        theme = self.config.theme
+        top_logical_bottom = max(
+            layout.header_bottom,
+            layout.card_top + layout.ring_penetrate + layout.grommet_rim_radius,
+            layout.month_label_y + layout.month_label_height,
+            layout.year_label_y + layout.year_label_height,
+            layout.close_top + layout.close_size,
+        ) + 4.0
+        top_phys_h = max(1, min(phys_h, math.ceil(top_logical_bottom * scale)))
+
+        use_cal = not self.uses_custom_content
+        key = (
+            phys_w,
+            top_phys_h,
+            scale,
+            use_cal,
+            state.display_year if use_cal else 0,
+            state.display_month if use_cal else 0,
+            state.prev_hovered,
+            state.prev_pressed,
+            state.next_hovered,
+            state.next_pressed,
+            state.close_hovered,
+            state.close_pressed,
+            id(layout),
+            id(theme),
+            session_gen,
+        )
+        if (
+            self._top_chrome_cache is not None
+            and self._top_chrome_key == key
+            and self._top_chrome_cache.session_gen == session_gen
+        ):
+            return self._top_chrome_cache
+
+        cache = self._reuse_or_create_surface(self._top_chrome_cache, phys_w, top_phys_h, session_gen)
+        self._top_chrome_cache = cache
+        cache.clear(0x00000000)
+        canvas = GdipCanvas(cache.gp_graphics)
+        transformed = self._apply_world_transform(cache.gp_graphics, scale)
+        try:
             self._draw_red_header(canvas, layout, theme)
             self._draw_binding_rings(canvas, layout, theme)
-            if not self.uses_custom_content:
+            if use_cal:
                 self._draw_header_calendar_bar(canvas, layout, theme, state)
             self._draw_close_button(canvas, layout, theme, state)
-            self._draw_bottom_pill(canvas, layout, theme, state)
         finally:
-            if scaled:
-                gdiplus.GdipResetWorldTransform(surface.gp_graphics)
+            if transformed:
+                gdiplus.GdipResetWorldTransform(cache.gp_graphics)
+        cache.flush()
+        self._top_chrome_key = key
+        return cache
+
+    def _ensure_pill_cache(
+        self,
+        phys_w: int,
+        phys_h: int,
+        scale: float,
+        state: PopupRenderState,
+        session_gen: int,
+    ) -> tuple[PremultipliedDIBSurface, int, int]:
+        layout = self.config.layout
+        theme = self.config.theme
+
+        lx1 = max(0.0, layout.pill_left - 14.0)
+        ly1 = max(0.0, layout.pill_top - 4.0)
+        lx2 = min(float(layout.window_width), layout.pill_left + layout.pill_width + 14.0)
+        ly2 = min(float(layout.window_height), layout.pill_top + layout.pill_height + layout.pill_press_offset_y + 24.0)
+
+        px1 = max(0, min(phys_w - 1, math.floor(lx1 * scale)))
+        py1 = max(0, min(phys_h - 1, math.floor(ly1 * scale)))
+        px2 = min(phys_w, max(px1 + 1, math.ceil(lx2 * scale)))
+        py2 = min(phys_h, max(py1 + 1, math.ceil(ly2 * scale)))
+        pw = px2 - px1
+        ph = py2 - py1
+
+        shadow_key = (px1, py1, pw, ph, scale, state.pill_pressed, id(layout), session_gen)
+        if (
+            self._pill_shadow_cache is None
+            or self._pill_shadow_key != shadow_key
+            or self._pill_shadow_cache.session_gen != session_gen
+        ):
+            scache = self._reuse_or_create_surface(self._pill_shadow_cache, pw, ph, session_gen)
+            self._pill_shadow_cache = scache
+            scache.clear(0x00000000)
+            scanvas = GdipCanvas(scache.gp_graphics)
+            transformed = self._apply_world_transform(scache.gp_graphics, scale, px1, py1)
+            try:
+                self._draw_bottom_pill_shadow(scanvas, layout, state)
+            finally:
+                if transformed:
+                    gdiplus.GdipResetWorldTransform(scache.gp_graphics)
+            scache.flush()
+            self._pill_shadow_key = shadow_key
+            self._pill_shadow_version += 1
+
+        hover_q = round(max(0.0, min(1.0, state.pill_hover_t)), 4)
+        pill_key = (
+            self._pill_shadow_version,
+            state.pill_pressed,
+            hover_q,
+            self.config.pill_label,
+            self.config.pill_font_family,
+            self.config.pill_font_fallback,
+            self.config.pill_font_size_pt,
+            id(theme),
+        )
+        if (
+            self._pill_cache is not None
+            and self._pill_key == pill_key
+            and self._pill_cache.session_gen == session_gen
+        ):
+            return self._pill_cache, self._pill_origin[0], self._pill_origin[1]
+
+        pcache = self._reuse_or_create_surface(self._pill_cache, pw, ph, session_gen)
+        self._pill_cache = pcache
+        pcache.copy_from(self._pill_shadow_cache)
+        pcanvas = GdipCanvas(pcache.gp_graphics)
+        transformed = self._apply_world_transform(pcache.gp_graphics, scale, px1, py1)
+        try:
+            self._draw_bottom_pill_body(pcanvas, layout, theme, state)
+        finally:
+            if transformed:
+                gdiplus.GdipResetWorldTransform(pcache.gp_graphics)
+        pcache.flush()
+        self._pill_key = pill_key
+        self._pill_origin = (px1, py1)
+        return pcache, px1, py1
+
+    def render(self, surface: PremultipliedDIBSurface, state: PopupRenderState, scale: float = 1.0) -> None:
+        """Clear surface to alpha=0 and paint all anti-aliased layers at the given DPI scale."""
+        if scale <= 0.0:
+            raise ValueError(f"scale must be positive, got {scale!r}")
+
+        phys_w = surface.width
+        phys_h = surface.height
+        session_gen = current_gdiplus_session_gen()
+        layout = self.config.layout
+        theme = self.config.theme
+
+        if self.uses_custom_content:
+            base = self._ensure_base_cache(phys_w, phys_h, scale, session_gen)
+            surface.copy_from(base)
+            canvas = GdipCanvas(surface.gp_graphics)
+            transformed = self._apply_world_transform(surface.gp_graphics, scale)
+            try:
+                self._draw_content_hook(canvas, layout, state)
+            finally:
+                if transformed:
+                    gdiplus.GdipResetWorldTransform(surface.gp_graphics)
+            surface.flush()
+        else:
+            back = self._ensure_back_cache(phys_w, phys_h, scale, state, session_gen)
+            surface.copy_from(back)
+            if state.glitter_active:
+                canvas = GdipCanvas(surface.gp_graphics)
+                transformed = self._apply_world_transform(surface.gp_graphics, scale)
+                try:
+                    self._draw_glitter_overlay(canvas, layout, theme, state)
+                finally:
+                    if transformed:
+                        gdiplus.GdipResetWorldTransform(surface.gp_graphics)
+                surface.flush()
+
+        top_chrome = self._ensure_top_chrome_cache(phys_w, phys_h, scale, state, session_gen)
+        top_chrome.composite_over(surface, 0, 0)
+
+        pill_cache, pill_x, pill_y = self._ensure_pill_cache(phys_w, phys_h, scale, state, session_gen)
+        pill_cache.composite_over(surface, pill_x, pill_y)
 
     def _draw_card_drop_shadow(self, canvas: GdipCanvas, layout: PopupLayout) -> None:
         base = card_rect(layout)
@@ -856,17 +1173,15 @@ class PopupRenderer:
         canvas.draw_line(x1, y1, x2, y2, x_color, width=layout.close_stroke_width, round_cap=True)
         canvas.draw_line(x2, y1, x1, y2, x_color, width=layout.close_stroke_width, round_cap=True)
 
-    def _draw_bottom_pill(
+    def _draw_bottom_pill_shadow(
         self,
         canvas: GdipCanvas,
         layout: PopupLayout,
-        theme: PopupTheme,
         state: PopupRenderState,
     ) -> None:
         rect = pill_rect(layout, pressed=state.pill_pressed)
         r = layout.pill_radius
 
-        # Multi-layer drop shadow underneath
         if state.pill_pressed:
             layers, max_spread, offset_y, base_alpha = 8, 7.0, 3.0, 24.0
         else:
@@ -891,6 +1206,16 @@ class PopupRenderer:
                 s_rad,
                 argb(alpha, 0, 0, 0),
             )
+
+    def _draw_bottom_pill_body(
+        self,
+        canvas: GdipCanvas,
+        layout: PopupLayout,
+        theme: PopupTheme,
+        state: PopupRenderState,
+    ) -> None:
+        rect = pill_rect(layout, pressed=state.pill_pressed)
+        r = layout.pill_radius
 
         # Vertical fill gradient
         if state.pill_pressed:
@@ -971,6 +1296,16 @@ class PopupRenderer:
             theme.pill_text_color,
             bold=False,
         )
+
+    def _draw_bottom_pill(
+        self,
+        canvas: GdipCanvas,
+        layout: PopupLayout,
+        theme: PopupTheme,
+        state: PopupRenderState,
+    ) -> None:
+        self._draw_bottom_pill_shadow(canvas, layout, state)
+        self._draw_bottom_pill_body(canvas, layout, theme, state)
 
 
 # ---------------------------------------------------------------------------

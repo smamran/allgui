@@ -151,6 +151,7 @@ class LayeredPopupWindow:
         self._hover_timer_active = False
         self._last_anim_time = 0.0
         self._glitter_timer_active = False
+        self._anim_timer_running = False
         self._glitter_start_time = 0.0
         self._glitter_burst_id = 0
         self._last_cursor_client: tuple[float, float] = (-1.0, -1.0)
@@ -356,23 +357,32 @@ class LayeredPopupWindow:
         if self._hwnd is not None:
             user32.DestroyWindow(self._hwnd)
 
+    def _sync_anim_timer(self) -> None:
+        should_run = self._hover_timer_active or self._glitter_timer_active
+        if should_run and not self._anim_timer_running and self._hwnd is not None:
+            user32.SetTimer(self._hwnd, TIMER_HOVER_ANIM, 16, None)
+            self._anim_timer_running = True
+        elif not should_run and self._anim_timer_running and self._hwnd is not None:
+            user32.KillTimer(self._hwnd, TIMER_HOVER_ANIM)
+            self._anim_timer_running = False
+
     def _start_hover_anim(self) -> None:
         target = 1.0 if self.state.pill_hovered else 0.0
         if abs(self.state.pill_hover_t - target) < 1e-4:
             self.state.pill_hover_t = target
             self._stop_hover_anim()
             return
-        if not self._hover_timer_active and self._hwnd is not None:
+        if not self._hover_timer_active:
             self._last_anim_time = time.perf_counter()
-            user32.SetTimer(self._hwnd, TIMER_HOVER_ANIM, 16, None)
             self._hover_timer_active = True
+            self._sync_anim_timer()
 
     def _stop_hover_anim(self) -> None:
-        if self._hover_timer_active and self._hwnd is not None:
-            user32.KillTimer(self._hwnd, TIMER_HOVER_ANIM)
+        if self._hover_timer_active:
             self._hover_timer_active = False
+            self._sync_anim_timer()
 
-    def _step_hover_anim(self) -> None:
+    def _advance_hover_state(self) -> None:
         now = time.perf_counter()
         dt_ms = max(0.0, (now - self._last_anim_time) * 1000.0)
         self._last_anim_time = now
@@ -388,34 +398,50 @@ class LayeredPopupWindow:
 
         if abs(self.state.pill_hover_t - target) < 1e-3:
             self.state.pill_hover_t = target
-            self._stop_hover_anim()
+            self._hover_timer_active = False
 
+    def _step_hover_anim(self) -> None:
+        self._advance_hover_state()
+        self._sync_anim_timer()
         self.render_and_present()
 
     def _start_glitter_anim(self) -> None:
         self._glitter_start_time = time.perf_counter()
-        if not self._glitter_timer_active and self._hwnd is not None:
-            user32.SetTimer(self._hwnd, TIMER_GLITTER_ANIM, 16, None)
+        if not self._glitter_timer_active:
             self._glitter_timer_active = True
+            self._sync_anim_timer()
 
     def _stop_glitter_anim(self) -> None:
-        if self._glitter_timer_active and self._hwnd is not None:
-            user32.KillTimer(self._hwnd, TIMER_GLITTER_ANIM)
+        if self._glitter_timer_active:
             self._glitter_timer_active = False
+            self._sync_anim_timer()
+
+    def _advance_glitter_state(self, elapsed_s: float) -> None:
+        duration = max(0.2, self.state.glitter_duration_s)
+        if elapsed_s >= duration:
+            self.state.glitter_elapsed_s = duration
+            self.state.glitter_active = False
+            self._glitter_timer_active = False
+        else:
+            self.state.glitter_elapsed_s = max(0.0, elapsed_s)
 
     def _step_glitter_anim(self) -> None:
         elapsed = max(0.0, time.perf_counter() - self._glitter_start_time)
         self.advance_glitter(elapsed)
 
+    def _step_animations(self) -> None:
+        if self._hover_timer_active:
+            self._advance_hover_state()
+        if self._glitter_timer_active:
+            elapsed = max(0.0, time.perf_counter() - self._glitter_start_time)
+            self._advance_glitter_state(elapsed)
+        self._sync_anim_timer()
+        self.render_and_present()
+
     def advance_glitter(self, elapsed_s: float) -> None:
         """Advance the Today glitter burst to elapsed_s and stop cleanly once faded out."""
-        duration = max(0.2, self.state.glitter_duration_s)
-        if elapsed_s >= duration:
-            self.state.glitter_elapsed_s = duration
-            self.state.glitter_active = False
-            self._stop_glitter_anim()
-        else:
-            self.state.glitter_elapsed_s = max(0.0, elapsed_s)
+        self._advance_glitter_state(elapsed_s)
+        self._sync_anim_timer()
         self.render_and_present()
 
     def navigate_month(self, delta: int) -> None:
@@ -565,7 +591,7 @@ class LayeredPopupWindow:
 
         if msg == WM_TIMER:
             if wparam == TIMER_HOVER_ANIM:
-                self._step_hover_anim()
+                self._step_animations()
                 return 0
             if wparam == TIMER_GLITTER_ANIM:
                 self._step_glitter_anim()

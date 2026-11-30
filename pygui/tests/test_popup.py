@@ -512,6 +512,78 @@ class WindowInteractionTests(unittest.TestCase):
         finally:
             win.close()
 
+    def test_hover_and_glitter_timers_coalesce_single_render(self) -> None:
+        from pygui.win32 import WM_TIMER
+        from pygui.window import TIMER_HOVER_ANIM
+
+        win = LayeredPopupWindow(quit_on_destroy=False)
+        win.create(x=100, y=100, show=False)
+        try:
+            render_calls = 0
+            orig_render = win.render_and_present
+
+            def counted_render() -> None:
+                nonlocal render_calls
+                render_calls += 1
+                orig_render()
+
+            win.render_and_present = counted_render  # type: ignore[method-assign]
+
+            win.state.pill_hovered = True
+            win.state.pill_hover_t = 0.0
+            win._start_hover_anim()
+            win.jump_to_today()
+            self.assertTrue(win._hover_timer_active)
+            self.assertTrue(win._glitter_timer_active)
+
+            render_calls = 0
+            user32.SendMessageW(win.hwnd, WM_TIMER, TIMER_HOVER_ANIM, 0)
+            self.assertEqual(render_calls, 1)
+        finally:
+            win.close()
+
+    def test_renderer_cache_invalidation_and_session_safe_dispose(self) -> None:
+        renderer = PopupRenderer(PopupConfig())
+        with GdiplusSession():
+            surface = PremultipliedDIBSurface.create(492, 622)
+            try:
+                state = PopupRenderState(
+                    display_year=2026,
+                    display_month=12,
+                    today_date=datetime.date(2026, 12, 1),
+                    selected_date=datetime.date(2026, 12, 1),
+                )
+                renderer.render(surface, state, scale=1.0)
+                base_surf = renderer._base_cache
+                back_surf = renderer._back_cache
+                self.assertIsNotNone(base_surf)
+                self.assertIsNotNone(back_surf)
+
+                # Glitter animation reuses both base and back caches without rebuilding them
+                state.glitter_active = True
+                state.glitter_particles = generate_glitter_particles(1)
+                state.glitter_elapsed_s = 0.2
+                renderer.render(surface, state, scale=1.0)
+                back_ver = renderer._base_version
+                state.glitter_elapsed_s = 0.5
+                renderer.render(surface, state, scale=1.0)
+                self.assertIs(renderer._base_cache, base_surf)
+                self.assertEqual(renderer._base_version, back_ver)
+
+                # Pill hover animation reuses shadow cache across hover_t steps
+                shadow_ver = renderer._pill_shadow_version
+                state.pill_hovered = True
+                state.pill_hover_t = 0.25
+                renderer.render(surface, state, scale=1.0)
+                state.pill_hover_t = 0.75
+                renderer.render(surface, state, scale=1.0)
+                self.assertEqual(renderer._pill_shadow_version, shadow_ver)
+            finally:
+                surface.dispose()
+
+        # Disposing renderer after GdiplusSession has closed must not fail
+        renderer.dispose()
+
     def test_dpi_sizing_centering_and_wm_dpichanged(self) -> None:
         win = LayeredPopupWindow(quit_on_destroy=False)
         win.create(show=False)

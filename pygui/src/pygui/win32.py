@@ -116,6 +116,7 @@ ColorAdjustTypeDefault = 0
 ColorMatrixFlagsDefault = 0
 MatrixOrderPrepend = 0
 MatrixOrderAppend = 1
+FlushIntentionSync = 1
 
 
 # ---------------------------------------------------------------------------
@@ -240,6 +241,7 @@ PNG_ENCODER_CLSID = GUID(
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+msimg32 = ctypes.WinDLL("msimg32", use_last_error=True)
 gdiplus = ctypes.WinDLL("gdiplus", use_last_error=True)
 shlwapi = ctypes.WinDLL("shlwapi", use_last_error=True)
 
@@ -413,6 +415,22 @@ gdi32.CreateDIBSection.argtypes = [
 ]
 gdi32.CreateDIBSection.restype = wintypes.HBITMAP
 
+# msimg32
+msimg32.AlphaBlend.argtypes = [
+    wintypes.HDC,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    wintypes.HDC,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    BLENDFUNCTION,
+]
+msimg32.AlphaBlend.restype = wintypes.BOOL
+
 # gdiplus
 gdiplus.GdiplusStartup.argtypes = [
     ctypes.POINTER(ULONG_PTR),
@@ -524,8 +542,14 @@ gdiplus.GdipResetClip.restype = GpStatus
 gdiplus.GdipScaleWorldTransform.argtypes = [ctypes.c_void_p, REAL, REAL, ctypes.c_int]
 gdiplus.GdipScaleWorldTransform.restype = GpStatus
 
+gdiplus.GdipTranslateWorldTransform.argtypes = [ctypes.c_void_p, REAL, REAL, ctypes.c_int]
+gdiplus.GdipTranslateWorldTransform.restype = GpStatus
+
 gdiplus.GdipResetWorldTransform.argtypes = [ctypes.c_void_p]
 gdiplus.GdipResetWorldTransform.restype = GpStatus
+
+gdiplus.GdipFlush.argtypes = [ctypes.c_void_p, ctypes.c_int]
+gdiplus.GdipFlush.restype = GpStatus
 
 # Paths
 gdiplus.GdipCreatePath.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
@@ -749,20 +773,40 @@ def signed_hiword(value: int) -> int:
     return v - 0x10000 if v & 0x8000 else v
 
 
+_GDIPLUS_ACTIVE = False
+_GDIPLUS_SESSION_GEN = 0
+_ALPHA_BLEND_FUNC = BLENDFUNCTION(AC_SRC_OVER, 0, 255, AC_SRC_ALPHA)
+
+
+def is_gdiplus_active() -> bool:
+    """Return True while a GdiplusSession is currently initialized."""
+    return _GDIPLUS_ACTIVE
+
+
+def current_gdiplus_session_gen() -> int:
+    """Return the monotonic generation id of the active GDI+ session."""
+    return _GDIPLUS_SESSION_GEN
+
+
 class GdiplusSession:
     """Reference-counted GDI+ runtime session."""
 
     def __init__(self) -> None:
+        global _GDIPLUS_ACTIVE, _GDIPLUS_SESSION_GEN
         self._token = ULONG_PTR()
         startup_input = GdiplusStartupInput(1, None, False, False)
         check_gp(
             gdiplus.GdiplusStartup(ctypes.byref(self._token), ctypes.byref(startup_input), None),
             "GdiplusStartup",
         )
+        _GDIPLUS_SESSION_GEN += 1
+        _GDIPLUS_ACTIVE = True
         self._active = True
 
     def close(self) -> None:
+        global _GDIPLUS_ACTIVE
         if self._active:
+            _GDIPLUS_ACTIVE = False
             gdiplus.GdiplusShutdown(self._token)
             self._active = False
 
@@ -785,6 +829,7 @@ class PremultipliedDIBSurface:
     bits_ptr: ctypes.c_void_p
     gp_bitmap: ctypes.c_void_p
     gp_graphics: ctypes.c_void_p
+    session_gen: int = 0
 
     @classmethod
     def create(cls, width: int, height: int) -> PremultipliedDIBSurface:
@@ -849,10 +894,46 @@ class PremultipliedDIBSurface:
             bits_ptr=bits_ptr,
             gp_bitmap=gp_bitmap,
             gp_graphics=gp_graphics,
+            session_gen=_GDIPLUS_SESSION_GEN,
         )
 
     def clear(self, argb_color: int = 0) -> None:
         gdiplus.GdipGraphicsClear(self.gp_graphics, argb_color)
+
+    def flush(self) -> None:
+        """Flush queued GDI+ commands into the backing DIB pixel buffer."""
+        if self.gp_graphics:
+            gdiplus.GdipFlush(self.gp_graphics, FlushIntentionSync)
+
+    def copy_from(self, src: PremultipliedDIBSurface) -> None:
+        """Overwrite this surface's pixel buffer from an identically sized surface."""
+        if src.width != self.width or src.height != self.height:
+            raise ValueError(
+                f"Surface size mismatch: dst=({self.width}x{self.height}), src=({src.width}x{src.height})"
+            )
+        if not self.bits_ptr or not src.bits_ptr:
+            raise RuntimeError("Cannot copy between disposed DIB surfaces")
+        ctypes.memmove(self.bits_ptr.value, src.bits_ptr.value, self.width * self.height * 4)
+
+    def composite_over(self, dst: PremultipliedDIBSurface, dst_x: int = 0, dst_y: int = 0) -> None:
+        """Alpha-blend this premultiplied surface over dst at physical coordinates (dst_x, dst_y)."""
+        if not self.hdc or not dst.hdc:
+            raise RuntimeError("Cannot composite disposed DIB surfaces")
+        ok = msimg32.AlphaBlend(
+            dst.hdc,
+            dst_x,
+            dst_y,
+            self.width,
+            self.height,
+            self.hdc,
+            0,
+            0,
+            self.width,
+            self.height,
+            _ALPHA_BLEND_FUNC,
+        )
+        if not ok:
+            raise ctypes.WinError(ctypes.get_last_error())
 
     def read_bgra_bytes(self) -> bytes:
         """Read the raw premultiplied BGRA pixel buffer (width * height * 4 bytes)."""
@@ -881,11 +962,14 @@ class PremultipliedDIBSurface:
         return hicon
 
     def dispose(self) -> None:
+        can_dispose_gp = _GDIPLUS_ACTIVE and self.session_gen == _GDIPLUS_SESSION_GEN
         if self.gp_graphics:
-            gdiplus.GdipDeleteGraphics(self.gp_graphics)
+            if can_dispose_gp:
+                gdiplus.GdipDeleteGraphics(self.gp_graphics)
             self.gp_graphics = ctypes.c_void_p()
         if self.gp_bitmap:
-            gdiplus.GdipDisposeImage(self.gp_bitmap)
+            if can_dispose_gp:
+                gdiplus.GdipDisposeImage(self.gp_bitmap)
             self.gp_bitmap = ctypes.c_void_p()
         if self.hdc:
             if self.old_bitmap:
@@ -1424,6 +1508,7 @@ class GdipLoadedImage:
     gp_image: ctypes.c_void_p
     width: int
     height: int
+    session_gen: int = 0
 
     @classmethod
     def from_bytes(cls, data: bytes) -> GdipLoadedImage:
@@ -1442,7 +1527,12 @@ class GdipLoadedImage:
             h = wintypes.UINT()
             check_gp(gdiplus.GdipGetImageWidth(gp_image, ctypes.byref(w)), "GdipGetImageWidth")
             check_gp(gdiplus.GdipGetImageHeight(gp_image, ctypes.byref(h)), "GdipGetImageHeight")
-            return cls(gp_image=gp_image, width=int(w.value), height=int(h.value))
+            return cls(
+                gp_image=gp_image,
+                width=int(w.value),
+                height=int(h.value),
+                session_gen=_GDIPLUS_SESSION_GEN,
+            )
         except Exception:
             if gp_image:
                 gdiplus.GdipDisposeImage(gp_image)
@@ -1452,5 +1542,6 @@ class GdipLoadedImage:
 
     def dispose(self) -> None:
         if self.gp_image:
-            gdiplus.GdipDisposeImage(self.gp_image)
+            if _GDIPLUS_ACTIVE and self.session_gen == _GDIPLUS_SESSION_GEN:
+                gdiplus.GdipDisposeImage(self.gp_image)
             self.gp_image = ctypes.c_void_p()
