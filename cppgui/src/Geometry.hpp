@@ -8,7 +8,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace app {
+namespace cppgui {
 
 /// Exact layout metrics for the 492x622 layered popup window.
 struct LayoutMetrics {
@@ -238,4 +238,4 @@ inline bool HitTestTopRoundedRect(const Gdiplus::RectF& rect, float radius, Gdip
     return (dx * dx + dy * dy) <= (r * r);
 }
 
-} // namespace app
+} // namespace cppgui

@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"appgocute/gfx"
+	"gogui/gfx"
 )
 
 func renderIconCanvas(size int) *gfx.Canvas {

@@ -1,0 +1,16 @@
+<Window x:Class="DotWpfGui.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:DotWpfGui"
+        Title="dotwpfgui"
+        Width="492"
+        Height="622"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        ShowInTaskbar="True"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Cursor="Arrow"
+        WindowStartupLocation="CenterScreen">
+    <local:CalendarCardSurface x:Name="CardSurface" />
+</Window>

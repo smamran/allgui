@@ -8,7 +8,7 @@ using Windows.Foundation;
 using Windows.Graphics;
 using Windows.UI;
 
-namespace appcs11winui;
+namespace dotwinuigui;
 
 /// <summary>
 /// Provides a fully transparent (alpha = 0) WinUI 3 SystemBackdrop using Windows.UI.Composition

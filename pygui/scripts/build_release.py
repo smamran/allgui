@@ -104,9 +104,9 @@ def build_icon() -> None:
 
 
 def build_python_zip(zip_path: str) -> None:
-    """Package compiled stdlib (.pyc) + appcutepy package into python3xx.zip."""
+    """Package compiled stdlib (.pyc) + pygui package into python3xx.zip."""
     stdlib_dir = os.path.dirname(os.__file__)
-    pkg_dir = os.path.join(SRC_DIR, "appcutepy")
+    pkg_dir = os.path.join(SRC_DIR, "pygui")
 
     with tempfile.TemporaryDirectory() as stage_dir:
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
@@ -133,7 +133,7 @@ def build_python_zip(zip_path: str) -> None:
                     py_compile.compile(src_file, cfile=out_pyc, dfile=rel_py, optimize=1, doraise=True)
                     zf.write(out_pyc, arcname=rel_pyc.replace(os.sep, "/"))
 
-            # 2. Compile and add appcutepy package
+            # 2. Compile and add pygui package
             for dirpath, dirnames, filenames in os.walk(pkg_dir):
                 dirnames[:] = [d for d in dirnames if d != "__pycache__"]
                 rel_dir = os.path.relpath(dirpath, SRC_DIR)
@@ -150,7 +150,7 @@ def build_python_zip(zip_path: str) -> None:
 
 
 def build_native_exe(app_dir: str, py_ver_tag: str) -> str:
-    """Compile resource script and C launcher into DeskPadPopup.exe."""
+    """Compile resource script and C launcher into pygui.exe."""
     env = get_msvc_env()
     rc_exe = find_vs_tool("rc.exe", env)
     cl_exe = find_vs_tool("cl.exe", env)
@@ -159,7 +159,7 @@ def build_native_exe(app_dir: str, py_ver_tag: str) -> str:
     res_path = os.path.join(BUILD_DIR, "app.res")
     rc_path = os.path.join(NATIVE_DIR, "app.rc")
     c_path = os.path.join(NATIVE_DIR, "launcher.c")
-    exe_path = os.path.join(app_dir, "DeskPadPopup.exe")
+    exe_path = os.path.join(app_dir, "pygui.exe")
 
     subprocess.run([rc_exe, "/nologo", "/fo", res_path, rc_path], env=env, check=True)
 
@@ -219,17 +219,17 @@ def copy_runtime_binaries(app_dir: str, py_ver_tag: str) -> None:
 
 def build_pyzw() -> str:
     """Build a standalone .pyzw GUI zipapp runnable with pythonw.exe."""
-    pyzw_path = os.path.join(DIST_DIR, "DeskPadPopup.pyzw")
+    pyzw_path = os.path.join(DIST_DIR, "pygui.pyzw")
     with tempfile.TemporaryDirectory() as stage_dir:
         shutil.copytree(
-            os.path.join(SRC_DIR, "appcutepy"),
-            os.path.join(stage_dir, "appcutepy"),
+            os.path.join(SRC_DIR, "pygui"),
+            os.path.join(stage_dir, "pygui"),
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         )
         zipapp.create_archive(
             stage_dir,
             target=pyzw_path,
-            main="appcutepy.__main__:main",
+            main="pygui.__main__:main",
             compressed=True,
         )
     return pyzw_path
@@ -237,7 +237,7 @@ def build_pyzw() -> str:
 
 def main() -> int:
     py_ver_tag = f"{sys.version_info.major}{sys.version_info.minor}"
-    app_dir = os.path.join(DIST_DIR, "DeskPadPopup")
+    app_dir = os.path.join(DIST_DIR, "pygui")
 
     if os.path.isdir(app_dir):
         shutil.rmtree(app_dir)
@@ -252,14 +252,14 @@ def main() -> int:
     print("[3/5] Copying minimal Python runtime DLLs...")
     copy_runtime_binaries(app_dir, py_ver_tag)
 
-    print(f"[4/5] Packaging compiled stdlib + appcutepy into python{py_ver_tag}.zip...")
+    print(f"[4/5] Packaging compiled stdlib + pygui into python{py_ver_tag}.zip...")
     zip_path = os.path.join(app_dir, f"python{py_ver_tag}.zip")
     build_python_zip(zip_path)
 
     print("[5/5] Creating portable zipapp (.pyzw) and release archive (.zip)...")
     pyzw_path = build_pyzw()
-    archive_base = os.path.join(DIST_DIR, "DeskPadPopup-win64")
-    archive_path = shutil.make_archive(archive_base, "zip", root_dir=DIST_DIR, base_dir="DeskPadPopup")
+    archive_base = os.path.join(DIST_DIR, "pygui-win64")
+    archive_path = shutil.make_archive(archive_base, "zip", root_dir=DIST_DIR, base_dir="pygui")
 
     print("\nRelease build complete:")
     print(f"  Executable : {exe_path}")

@@ -1,3 +1,0 @@
-#include "src/resource.h"
-
-IDI_APPICON ICON "Assets/appccute.ico"

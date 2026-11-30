@@ -2,7 +2,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using System.Runtime.InteropServices;
 
-namespace appcs11winui;
+namespace dotwinuigui;
 
 /// <summary>
 /// Application entry point for the unpackaged WinUI 3 desktop popup.
@@ -18,7 +18,7 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "appcs11winui.ico");
+        string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "dotwinuigui.ico");
         IconGenerator.EnsureIconExists(iconPath);
 
         _window = new MainWindow();

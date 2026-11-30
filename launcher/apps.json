@@ -1,0 +1,149 @@
+{
+  "apps": [
+    {
+      "id": "cgui",
+      "name": "cgui",
+      "language": "C17",
+      "framework": "Win32 + GDI+ Flat C API (CMake)",
+      "cwd": "cgui",
+      "binaryPath": "build/Release/cgui.exe",
+      "buildCmd": "cmake -S . -B build && cmake --build build --config Release",
+      "runCmd": "build\\Release\\cgui.exe",
+      "env": {}
+    },
+    {
+      "id": "cppgui",
+      "name": "cppgui",
+      "language": "C++17",
+      "framework": "Win32 + GDI+ (CMake)",
+      "cwd": "cppgui",
+      "binaryPath": "build/Release/cppgui.exe",
+      "buildCmd": "cmake -S . -B build && cmake --build build --config Release",
+      "runCmd": "build\\Release\\cppgui.exe",
+      "env": {}
+    },
+    {
+      "id": "dotgui",
+      "name": "dotgui",
+      "language": "C# (.NET 4.8)",
+      "framework": "WinForms + Win32 P/Invoke + GDI+",
+      "cwd": "dotgui",
+      "binaryPath": "bin/Release/net48/dotgui.exe",
+      "buildCmd": "dotnet build dotgui.csproj -c Release",
+      "runCmd": "bin\\Release\\net48\\dotgui.exe",
+      "env": {}
+    },
+    {
+      "id": "dotwinformgui",
+      "name": "dotwinformgui",
+      "language": "C# (.NET 11)",
+      "framework": "WinForms + [LibraryImport] Win32 + GDI+",
+      "cwd": "dotwinformgui",
+      "binaryPath": "bin/Release/net11.0-windows/dotwinformgui.exe",
+      "buildCmd": "dotnet build -c Release",
+      "runCmd": "bin\\Release\\net11.0-windows\\dotwinformgui.exe",
+      "env": {}
+    },
+    {
+      "id": "dotwinuigui",
+      "name": "dotwinuigui",
+      "language": "C# (.NET 11 x64)",
+      "framework": "WinUI 3 (Windows App SDK) + Composition",
+      "cwd": "dotwinuigui",
+      "binaryPath": "bin/x64/Release/net11.0-windows10.0.19041.0/dotwinuigui.exe",
+      "buildCmd": "dotnet build -c Release -p:Platform=x64",
+      "runCmd": "bin\\x64\\Release\\net11.0-windows10.0.19041.0\\dotwinuigui.exe",
+      "env": {}
+    },
+    {
+      "id": "dotwpfgui",
+      "name": "dotwpfgui",
+      "language": "C# (.NET 11)",
+      "framework": "WPF (AllowsTransparency + OnRender)",
+      "cwd": "dotwpfgui",
+      "binaryPath": "bin/Release/net11.0-windows/dotwpfgui.exe",
+      "buildCmd": "dotnet build -c Release",
+      "runCmd": "bin\\Release\\net11.0-windows\\dotwpfgui.exe",
+      "env": {}
+    },
+    {
+      "id": "electrongui",
+      "name": "electrongui",
+      "language": "TypeScript",
+      "framework": "Electron 35 + HTML5 Canvas",
+      "cwd": "electrongui",
+      "binaryPath": "release/win-unpacked/electrongui.exe",
+      "buildCmd": "npm run dist",
+      "runCmd": "release\\win-unpacked\\electrongui.exe",
+      "env": {}
+    },
+    {
+      "id": "gogui",
+      "name": "gogui",
+      "language": "Go 1.26",
+      "framework": "Win32 + Custom SDF 2D Engine",
+      "cwd": "gogui",
+      "binaryPath": "gogui.exe",
+      "buildCmd": "go build -ldflags \"-H=windowsgui\" -o gogui.exe .",
+      "runCmd": "gogui.exe",
+      "env": {}
+    },
+    {
+      "id": "javagui",
+      "name": "javagui",
+      "language": "Java 25+",
+      "framework": "Swing (PERPIXEL_TRANSLUCENT) + Java 2D (Maven)",
+      "cwd": "javagui",
+      "binaryPath": "target/javagui.jar",
+      "buildCmd": "mvn package",
+      "runCmd": "java -jar target/javagui.jar",
+      "env": {}
+    },
+    {
+      "id": "pygui",
+      "name": "pygui",
+      "language": "Python 3.11+",
+      "framework": "Stdlib ctypes Win32 + GDI+",
+      "cwd": "pygui",
+      "binaryPath": null,
+      "buildCmd": null,
+      "runCmd": "python -m pygui",
+      "env": {
+        "PYTHONPATH": "src"
+      }
+    },
+    {
+      "id": "qtgui",
+      "name": "qtgui",
+      "language": "C++17",
+      "framework": "Qt 6 Widgets (CMake Preset)",
+      "cwd": "qtgui",
+      "binaryPath": "build/release/qtgui.exe",
+      "buildCmd": "cmake --preset llvm-mingw-release && cmake --build --preset llvm-mingw-release",
+      "runCmd": "build\\release\\qtgui.exe",
+      "env": {}
+    },
+    {
+      "id": "rustgui",
+      "name": "rustgui",
+      "language": "Rust 2021",
+      "framework": "winit + tiny-skia + fontdue + windows-sys",
+      "cwd": "rustgui",
+      "binaryPath": "target/release/rustgui.exe",
+      "buildCmd": "cargo build --release",
+      "runCmd": "target\\release\\rustgui.exe",
+      "env": {}
+    },
+    {
+      "id": "taurigui",
+      "name": "taurigui",
+      "language": "TypeScript + Rust",
+      "framework": "Tauri 2.0 + Vite (Transparent WebView)",
+      "cwd": "taurigui",
+      "binaryPath": "src-tauri/target/release/taurigui.exe",
+      "buildCmd": "npm run tauri build",
+      "runCmd": "src-tauri\\target\\release\\taurigui.exe",
+      "env": {}
+    }
+  ]
+}

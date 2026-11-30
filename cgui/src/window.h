@@ -1,23 +1,23 @@
-#ifndef APPCCUTE_WINDOW_H
-#define APPCCUTE_WINDOW_H
+#ifndef CGUI_WINDOW_H
+#define CGUI_WINDOW_H
 
-#include "appccute.h"
+#include "cgui.h"
 #include "render.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef struct AppccuteWindow {
-    AppccuteState state;
+typedef struct CguiWindow {
+    CguiState state;
     RenderSurface surface;
     HICON iconBig;
     HICON iconSmall;
-} AppccuteWindow;
+} CguiWindow;
 
 /* Creates, renders, and shows the frameless layered popup window centered in the work area. */
-bool AppccuteWindow_Create(
-    AppccuteWindow *win,
+bool CguiWindow_Create(
+    CguiWindow *win,
     HINSTANCE hInstance,
     int nCmdShow,
     const WCHAR *pillLabel,
@@ -27,10 +27,10 @@ bool AppccuteWindow_Create(
     void *userData);
 
 /* Runs the Win32 message loop until the popup is closed. */
-int AppccuteWindow_RunMessageLoop(void);
+int CguiWindow_RunMessageLoop(void);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* APPCCUTE_WINDOW_H */
+#endif /* CGUI_WINDOW_H */

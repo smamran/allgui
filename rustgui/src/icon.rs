@@ -598,14 +598,14 @@ mod tests {
         // Verify ICO magic header: reserved=0, type=1, count=4
         assert_eq!(&ico[0..6], &[0, 0, 1, 0, 4, 0]);
 
-        if let Ok(path) = std::env::var("APPRUSTCUTE_ICON_PREVIEW_PNG") {
+        if let Ok(path) = std::env::var("RUSTGUI_ICON_PREVIEW_PNG") {
             pm.save_png(path).expect("save icon preview");
         }
-        if let Ok(path) = std::env::var("APPRUSTCUTE_WRITE_ICO") {
+        if let Ok(path) = std::env::var("RUSTGUI_WRITE_ICO") {
             if let Some(parent) = std::path::Path::new(&path).parent() {
                 std::fs::create_dir_all(parent).ok();
             }
-            std::fs::write(path, &ico).expect("write app.ico");
+            std::fs::write(path, &ico).expect("write rustgui.ico");
         }
     }
 }

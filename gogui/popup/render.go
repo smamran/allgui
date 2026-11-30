@@ -8,7 +8,7 @@ import (
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
 
-	"appgocute/gfx"
+	"gogui/gfx"
 )
 
 // RenderState captures the dynamic interactive visual state for a single frame.

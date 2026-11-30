@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 
-namespace appcs11winui;
+namespace dotwinuigui;
 
 /// <summary>
 /// Generates a multi-resolution (16x16, 32x32, 48x48, 256x256) PNG-compressed Windows .ico file

@@ -37,13 +37,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE /*prevInstance*/, PWSTR /*cmdL
         return 1;
     }
 
-    app::PopupConfig config;
+    cppgui::PopupConfig config;
     config.pillLabel = L"Today";
     config.onPillClick = []() {
         // Hook action for the bottom pill button (e.g., jump calendar view to today).
     };
 
-    app::PopupWindow popup(std::move(config));
+    cppgui::PopupWindow popup(std::move(config));
     if (!popup.Create(instance, cmdShow)) {
         return 1;
     }

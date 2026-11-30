@@ -1,7 +1,7 @@
-#ifndef APPCCUTE_RENDER_H
-#define APPCCUTE_RENDER_H
+#ifndef CGUI_RENDER_H
+#define CGUI_RENDER_H
 
-#include "appccute.h"
+#include "cgui.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -25,19 +25,19 @@ bool RenderSurface_Create(RenderSurface *surface, int width, int height);
 void RenderSurface_Destroy(RenderSurface *surface);
 
 /* Renders the full popup frame into the surface and presents it via UpdateLayeredWindow. */
-bool RenderPopupFrame(RenderSurface *surface, const AppccuteState *state);
+bool RenderPopupFrame(RenderSurface *surface, const CguiState *state);
 
 /* Renders the popup frame into the offscreen ARGB surface without presenting a window (for tests). */
-void RenderPopupToSurface(RenderSurface *surface, const AppccuteState *state);
+void RenderPopupToSurface(RenderSurface *surface, const CguiState *state);
 
 /* Exact shape hit-testing helpers matching the rendered geometry. */
-AppccuteHitZone Appccute_HitTest(const AppccuteState *state, REAL x, REAL y, int *outContentId);
-bool Appccute_HitTestCloseButton(REAL x, REAL y);
-bool Appccute_HitTestPillButton(REAL x, REAL y, bool pressed);
-bool Appccute_HitTestHeaderBand(REAL x, REAL y);
+CguiHitZone Cgui_HitTest(const CguiState *state, REAL x, REAL y, int *outContentId);
+bool Cgui_HitTestCloseButton(REAL x, REAL y);
+bool Cgui_HitTestPillButton(REAL x, REAL y, bool pressed);
+bool Cgui_HitTestHeaderBand(REAL x, REAL y);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* APPCCUTE_RENDER_H */
+#endif /* CGUI_RENDER_H */

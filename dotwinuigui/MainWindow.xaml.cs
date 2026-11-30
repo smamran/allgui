@@ -17,7 +17,7 @@ using Windows.Foundation;
 using Windows.System;
 using Windows.UI;
 
-namespace appcs11winui;
+namespace dotwinuigui;
 
 /// <summary>
 /// Frameless, per-pixel transparent WinUI 3 popup window featuring exact antialiased vector chrome,
@@ -82,7 +82,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        Title = "appcs11winui";
+        Title = "dotwinuigui";
         HostWindowMap.Add(RootGrid, this);
 
         SystemBackdrop = new TransparentSystemBackdrop();
@@ -92,7 +92,7 @@ public sealed partial class MainWindow : Window
             this,
             CalendarPopupTheme.WindowWidth,
             CalendarPopupTheme.WindowHeight,
-            @"Assets\appcs11winui.ico");
+            @"Assets\dotwinuigui.ico");
 
         BuildVectorChrome();
         UpdateCloseButtonVisuals();

@@ -1,5 +1,5 @@
-#ifndef APPCCUTE_GDIP_C_H
-#define APPCCUTE_GDIP_C_H
+#ifndef CGUI_GDIP_C_H
+#define CGUI_GDIP_C_H
 
 /*
  * Pure C (C17/C23) declarations for the Windows GDI+ Flat C API (gdiplus.dll).
@@ -307,4 +307,4 @@ GpStatus WINGDIPAPI GdipDrawString(
 }
 #endif
 
-#endif /* APPCCUTE_GDIP_C_H */
+#endif /* CGUI_GDIP_C_H */

@@ -1,4 +1,4 @@
-module appgocute
+module gogui
 
 go 1.26.0
 

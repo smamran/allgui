@@ -1,4 +1,4 @@
-"""Generate the cute DeskPad app icon (.ico and .png) using native GDI+."""
+"""Generate the cute PyGUI app icon (.ico and .png) using native GDI+."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ SRC = os.path.join(ROOT, "src")
 if SRC not in sys.path:
     sys.path.insert(0, SRC)
 
-from appcutepy.renderer import render_cute_icon_surface, write_ico_file  # noqa: E402
-from appcutepy.win32 import GdiplusSession, enable_dpi_awareness  # noqa: E402
+from pygui.renderer import render_cute_icon_surface, write_ico_file  # noqa: E402
+from pygui.win32 import GdiplusSession, enable_dpi_awareness  # noqa: E402
 
 
 def main() -> int:

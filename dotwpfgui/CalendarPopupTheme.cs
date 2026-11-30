@@ -1,228 +1,297 @@
-using System.Drawing;
-using System.Drawing.Drawing2D;
+using System.Windows;
+using System.Windows.Media;
 
-namespace AppCs11Win;
+namespace DotWpfGui;
 
 /// <summary>
-/// Centralizes exact geometry constants, color palettes, gradients, and rounded-shape helpers
-/// for the layered calendar popup window.
+/// Central geometry, color palette, and hit-test constants for the layered calendar-card popup.
+/// All layout coordinates are expressed in device-independent pixels (96 DPI).
 /// </summary>
-internal static class CalendarPopupTheme
+public static class CalendarPopupTheme
 {
-    public const int WindowWidth = 492;
-    public const int WindowHeight = 622;
+    // Window & outer transparent shadow/ring padding
+    public const double WindowWidth = 492.0;
+    public const double WindowHeight = 622.0;
 
-    public const float PadLeft = 36f;
-    public const float PadTop = 46f;
-    public const float PadRight = 36f;
-    public const float PadBottom = 56f;
+    public const double PaddingLeft = 36.0;
+    public const double PaddingTop = 46.0;
+    public const double PaddingRight = 36.0;
+    public const double PaddingBottom = 56.0;
 
-    public const float CardWidth = 420f;
-    public const float CardHeight = 520f;
-    public const float CardCornerRadius = 22f;
+    public const double CardWidth = 420.0;
+    public const double CardHeight = 520.0;
+    public const double CardCornerRadius = 22.0;
 
-    public const float HeaderHeight = 78f;
-    public const float BodyHeight = 442f; // 520 - 78
+    public static readonly Rect CardRect = new(PaddingLeft, PaddingTop, CardWidth, CardHeight);
 
-    public static readonly RectangleF CardRect = new(PadLeft, PadTop, CardWidth, CardHeight);
-    public static readonly RectangleF HeaderRect = new(PadLeft, PadTop, CardWidth, HeaderHeight);
-    public static readonly RectangleF BodyRect = new(PadLeft, PadTop + HeaderHeight, CardWidth, BodyHeight);
-    public static readonly RectangleF ContentRect = new(56f, 140f, 380f, 385f);
+    // Header band (top red section)
+    public const double HeaderHeight = 78.0;
+    public static readonly Rect HeaderRect = new(CardRect.Left, CardRect.Top, CardWidth, HeaderHeight);
 
-    // Card outer shadow
+    // Dark lower body
+    public static readonly Rect BodyRect = new(
+        CardRect.Left,
+        HeaderRect.Bottom,
+        CardWidth,
+        CardRect.Bottom - HeaderRect.Bottom);
+
+    // Clean inner content area reserved for extensible custom content
+    public static readonly Rect ContentRect = new(56.0, 140.0, 380.0, 385.0);
+
+    // Card outer drop shadow
     public const int CardShadowLayers = 18;
     public const double CardShadowMaxSpread = 24.0;
     public const double CardShadowOffsetY = 10.0;
     public const double CardShadowBaseAlpha = 26.0;
 
-    // Body colors & strokes
-    public static readonly Color BodyTopColor = Color.FromArgb(0x13, 0x14, 0x18);
-    public static readonly Color BodyBottomColor = Color.FromArgb(0x0B, 0x0C, 0x0F);
-    public static readonly Color BodyTopSeamHighlightColor = Color.FromArgb(14, 255, 255, 255);
-    public static readonly Color BodyInnerBorderColor = Color.FromArgb(20, 255, 255, 255);
-
-    // Header gradient & strokes
-    public static readonly Color HeaderTopColor = Color.FromArgb(0xE5, 0x39, 0x35);
-    public static readonly Color HeaderMidColor = Color.FromArgb(0xC9, 0x23, 0x20);
-    public static readonly Color HeaderBottomColor = Color.FromArgb(0x9B, 0x15, 0x13);
-    public static readonly Color HeaderTopHighlightColor = Color.FromArgb(62, 255, 255, 255);
-    public static readonly Color HeaderBottomDividerColor = Color.FromArgb(165, 0, 0, 0);
-
-    // Binding rings & grommets
+    // Metallic binding rings & grommets
     public const int RingCount = 4;
-    public const float RingHorizontalInset = 70f;
-    public const float RingWidth = 13f;
-    public const float RingProtrudeTop = 26f;
-    public const float RingPenetrate = 19f;
-    public const float GrommetOuterRadius = 12f;
-    public const float GrommetRadius = 10.5f;
-    public const float RingBottomOverhang = 2.5f;
+    public const double RingEdgeInset = 70.0;
+    public const double RingWidth = 13.0;
+    public const double RingProtrudeTop = 26.0;
+    public const double RingPenetrate = 19.0;
+    public const double GrommetRadius = 10.5;
+    public const double GrommetOuterRimRadius = 12.0;
 
-    public static readonly Color RingCastShadowColor = Color.FromArgb(55, 0, 0, 0);
-    public static readonly Color GrommetRimTopColor = Color.FromArgb(110, 0, 0, 0);
-    public static readonly Color GrommetRimBottomColor = Color.FromArgb(42, 255, 140, 140);
-    public static readonly Color GrommetHoleCenterColor = Color.FromArgb(0x07, 0x02, 0x03);
-    public static readonly Color GrommetHoleMidColor = Color.FromArgb(0x10, 0x05, 0x06);
-    public static readonly Color GrommetHoleEdgeColor = Color.FromArgb(0x29, 0x07, 0x08);
-    public static readonly Color RingOuterContourColor = Color.FromArgb(150, 18, 20, 24);
+    // Top-right subtle close ("X") button
+    public const double CloseButtonSize = 28.0;
+    public const double CloseButtonMargin = 14.0;
+    public const double CloseButtonCrossInset = 9.0;
+    public const double CloseButtonStrokeThickness = 1.85;
 
-    public static readonly float[] RingHorizontalPositions = [0.00f, 0.18f, 0.36f, 0.56f, 0.82f, 1.00f];
-    public static readonly Color[] RingHorizontalColors =
-    [
-        Color.FromArgb(0x57, 0x5D, 0x66),
-        Color.FromArgb(0xBD, 0xC5, 0xCE),
-        Color.FromArgb(0xF4, 0xF7, 0xFA),
-        Color.FromArgb(0x9A, 0xA2, 0xAC),
-        Color.FromArgb(0x67, 0x6E, 0x78),
-        Color.FromArgb(0x3B, 0x40, 0x48)
-    ];
-
-    public static readonly float[] RingVerticalOverlayPositions = [0.00f, 0.22f, 0.72f, 1.00f];
-    public static readonly Color[] RingVerticalOverlayColors =
-    [
-        Color.FromArgb(65, 255, 255, 255),
-        Color.FromArgb(10, 255, 255, 255),
-        Color.FromArgb(10, 0, 0, 0),
-        Color.FromArgb(125, 0, 0, 0)
-    ];
-
-    // Close button
-    public const float CloseButtonSize = 28f;
-    public const float CloseButtonMargin = 14f;
-    public static readonly RectangleF CloseButtonRect = new(
+    public static readonly Rect CloseButtonRect = new(
         HeaderRect.Right - CloseButtonMargin - CloseButtonSize,
         HeaderRect.Top + CloseButtonMargin,
         CloseButtonSize,
         CloseButtonSize);
 
-    public static readonly Color CloseHoverFill = Color.FromArgb(55, 0, 0, 0);
-    public static readonly Color CloseHoverBorder = Color.FromArgb(45, 255, 255, 255);
-    public static readonly Color ClosePressedFill = Color.FromArgb(95, 0, 0, 0);
-    public static readonly Color CloseIconNormal = Color.FromArgb(170, 255, 255, 255);
-    public static readonly Color CloseIconHover = Color.FromArgb(235, 255, 255, 255);
-    public static readonly Color CloseIconPressed = Color.FromArgb(245, 255, 255, 255);
+    // Bottom overlapping yellow pill button
+    public const double PillWidth = 188.0;
+    public const double PillHeight = 46.0;
+    public const double PillCornerRadius = 23.0;
+    public const double PillPressOffsetY = 1.5;
 
-    // Bottom overlapping pill button
-    public const float PillWidth = 188f;
-    public const float PillHeight = 46f;
-    public const float PillRadius = 23f;
-    public const float PillPressedOffsetY = 1.5f;
-
-    public static readonly RectangleF PillButtonRect = new(
-        CardRect.Left + (CardRect.Width - PillWidth) / 2f,
-        CardRect.Bottom - PillHeight / 2f,
+    public static readonly Rect PillRect = new(
+        CardRect.Left + (CardRect.Width - PillWidth) * 0.5,
+        CardRect.Bottom - PillHeight * 0.5,
         PillWidth,
         PillHeight);
 
-    public static readonly Color PillNormalTop = Color.FromArgb(0xFF, 0xE2, 0x4D);
-    public static readonly Color PillNormalMid = Color.FromArgb(0xFF, 0xC2, 0x0E);
-    public static readonly Color PillNormalBottom = Color.FromArgb(0xF5, 0x9A, 0x00);
+    // Pill hover animation duration
+    public static readonly TimeSpan PillHoverDuration = TimeSpan.FromMilliseconds(140);
 
-    public static readonly Color PillHoverTop = Color.FromArgb(0xFF, 0xEC, 0x75);
-    public static readonly Color PillHoverMid = Color.FromArgb(0xFF, 0xD0, 0x2E);
-    public static readonly Color PillHoverBottom = Color.FromArgb(0xFF, 0xAA, 0x00);
+    // Colors: Dark body
+    public static readonly Color BodyGradientTop = Color.FromRgb(0x13, 0x14, 0x18);
+    public static readonly Color BodyGradientBottom = Color.FromRgb(0x0B, 0x0C, 0x0F);
+    public static readonly Color BodyTopSeamHighlight = Color.FromArgb(14, 255, 255, 255);
+    public static readonly Color BodyInnerBorder = Color.FromArgb(20, 255, 255, 255);
 
-    public static readonly Color PillPressedTop = Color.FromArgb(0xF2, 0xAF, 0x00);
-    public static readonly Color PillPressedMid = Color.FromArgb(0xE2, 0x93, 0x00);
-    public static readonly Color PillPressedBottom = Color.FromArgb(0xCC, 0x7A, 0x00);
+    // Colors: Red header
+    public static readonly Color HeaderGradientTop = Color.FromRgb(0xE5, 0x39, 0x35);
+    public static readonly Color HeaderGradientMid = Color.FromRgb(0xC9, 0x23, 0x20);
+    public static readonly Color HeaderGradientBottom = Color.FromRgb(0x9B, 0x15, 0x13);
+    public static readonly Color HeaderTopGloss = Color.FromArgb(62, 255, 255, 255);
+    public static readonly Color HeaderBottomSeam = Color.FromArgb(165, 0, 0, 0);
 
-    public static readonly Color PillOuterBorderColor = Color.FromArgb(110, 130, 78, 0);
-    public static readonly Color PillTextColor = Color.FromArgb(0x1F, 0x15, 0x00);
+    // Colors: Rings & grommets
+    public static readonly Color RingCastShadow = Color.FromArgb(55, 0, 0, 0);
+    public static readonly Color GrommetRimTop = Color.FromArgb(110, 0, 0, 0);
+    public static readonly Color GrommetRimBottom = Color.FromArgb(42, 255, 140, 140);
+    public static readonly Color GrommetHoleCenter = Color.FromRgb(0x07, 0x02, 0x03);
+    public static readonly Color GrommetHoleMid = Color.FromRgb(0x10, 0x05, 0x06);
+    public static readonly Color GrommetHoleEdge = Color.FromRgb(0x29, 0x07, 0x08);
 
-    public static float GetRingCenterX(int index)
+    public static readonly Color RingMetal0 = Color.FromRgb(0x57, 0x5D, 0x66);
+    public static readonly Color RingMetal18 = Color.FromRgb(0xBD, 0xC5, 0xCE);
+    public static readonly Color RingMetal36 = Color.FromRgb(0xF4, 0xF7, 0xFA);
+    public static readonly Color RingMetal56 = Color.FromRgb(0x9A, 0xA2, 0xAC);
+    public static readonly Color RingMetal82 = Color.FromRgb(0x67, 0x6E, 0x78);
+    public static readonly Color RingMetal100 = Color.FromRgb(0x3B, 0x40, 0x48);
+
+    public static readonly Color RingDepth0 = Color.FromArgb(65, 255, 255, 255);
+    public static readonly Color RingDepth22 = Color.FromArgb(10, 255, 255, 255);
+    public static readonly Color RingDepth72 = Color.FromArgb(10, 0, 0, 0);
+    public static readonly Color RingDepth100 = Color.FromArgb(125, 0, 0, 0);
+
+    public static readonly Color RingSpecularTop = Color.FromArgb(200, 255, 255, 255);
+    public static readonly Color RingSpecularMid = Color.FromArgb(130, 255, 255, 255);
+    public static readonly Color RingSpecularBottom = Color.FromArgb(20, 255, 255, 255);
+    public static readonly Color RingOuterContour = Color.FromArgb(150, 18, 20, 24);
+
+    // Colors: Close button
+    public static readonly Color CloseHoverFill = Color.FromArgb(55, 0, 0, 0);
+    public static readonly Color CloseHoverBorder = Color.FromArgb(45, 255, 255, 255);
+    public static readonly Color ClosePressedFill = Color.FromArgb(95, 0, 0, 0);
+    public static readonly Color CloseGlyphNormal = Color.FromArgb(170, 255, 255, 255);
+    public static readonly Color CloseGlyphHover = Color.FromArgb(235, 255, 255, 255);
+    public static readonly Color CloseGlyphPressed = Color.FromArgb(245, 255, 255, 255);
+
+    // Colors: Yellow pill button
+    public static readonly Color PillNormalTop = Color.FromRgb(0xFF, 0xE2, 0x4D);
+    public static readonly Color PillNormalMid = Color.FromRgb(0xFF, 0xC2, 0x0E);
+    public static readonly Color PillNormalBottom = Color.FromRgb(0xF5, 0x9A, 0x00);
+
+    public static readonly Color PillHoverTop = Color.FromRgb(0xFF, 0xEC, 0x75);
+    public static readonly Color PillHoverMid = Color.FromRgb(0xFF, 0xD0, 0x2E);
+    public static readonly Color PillHoverBottom = Color.FromRgb(0xFF, 0xAA, 0x00);
+
+    public static readonly Color PillPressedTop = Color.FromRgb(0xF2, 0xAF, 0x00);
+    public static readonly Color PillPressedMid = Color.FromRgb(0xE2, 0x93, 0x00);
+    public static readonly Color PillPressedBottom = Color.FromRgb(0xCC, 0x7A, 0x00);
+
+    public static readonly Color PillOuterBorder = Color.FromArgb(110, 130, 78, 0);
+    public static readonly Color PillTextColor = Color.FromRgb(0x1F, 0x15, 0x00);
+
+    /// <summary>
+    /// Computes the horizontal center X coordinate for ring index <paramref name="index"/> in [0..3].
+    /// </summary>
+    public static double GetRingCenterX(int index)
     {
-        float span = CardWidth - 2f * RingHorizontalInset;
-        return CardRect.Left + RingHorizontalInset + index * (span / (RingCount - 1));
+        double first = CardRect.Left + RingEdgeInset;
+        double last = CardRect.Right - RingEdgeInset;
+        return first + (last - first) * index / (RingCount - 1);
     }
 
-    public static Color LerpColor(Color a, Color b, float t)
+    /// <summary>
+    /// Hit-tests the circular visual area of the top-right close button.
+    /// </summary>
+    public static bool HitTestCloseButton(Point pt)
     {
-        t = Math.Clamp(t, 0f, 1f);
-        int alpha = (int)Math.Round(a.A + (b.A - a.A) * t);
-        int red = (int)Math.Round(a.R + (b.R - a.R) * t);
-        int green = (int)Math.Round(a.G + (b.G - a.G) * t);
-        int blue = (int)Math.Round(a.B + (b.B - a.B) * t);
-        return Color.FromArgb(alpha, red, green, blue);
+        double cx = CloseButtonRect.Left + CloseButtonRect.Width * 0.5;
+        double cy = CloseButtonRect.Top + CloseButtonRect.Height * 0.5;
+        double r = CloseButtonSize * 0.5;
+        double dx = pt.X - cx;
+        double dy = pt.Y - cy;
+        return dx * dx + dy * dy <= r * r;
     }
 
-    public static GraphicsPath CreateRoundedRectPath(RectangleF rect, float radius)
+    /// <summary>
+    /// Hit-tests the visible stadium/pill shape of the bottom action button (excluding shadow padding).
+    /// </summary>
+    public static bool HitTestPillButton(Point pt, bool isPressed = false)
     {
-        var path = new GraphicsPath();
-        float r = Math.Max(0f, Math.Min(radius, Math.Min(rect.Width, rect.Height) / 2f));
-        if (r <= 0.01f)
+        Rect rect = isPressed
+            ? new Rect(PillRect.Left, PillRect.Top + PillPressOffsetY, PillRect.Width, PillRect.Height)
+            : PillRect;
+
+        if (!rect.Contains(pt))
         {
-            path.AddRectangle(rect);
-            return path;
+            return false;
         }
 
-        float d = r * 2f;
-        path.AddArc(rect.Left, rect.Top, d, d, 180f, 90f);
-        path.AddArc(rect.Right - d, rect.Top, d, d, 270f, 90f);
-        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0f, 90f);
-        path.AddArc(rect.Left, rect.Bottom - d, d, d, 90f, 90f);
-        path.CloseFigure();
-        return path;
-    }
+        double r = PillCornerRadius;
+        double leftCapX = rect.Left + r;
+        double rightCapX = rect.Right - r;
+        double cy = rect.Top + r;
 
-    public static GraphicsPath CreateTopRoundedRectPath(RectangleF rect, float radius)
-    {
-        var path = new GraphicsPath();
-        float r = Math.Max(0f, Math.Min(radius, Math.Min(rect.Width / 2f, rect.Height)));
-        float d = r * 2f;
-
-        path.AddArc(rect.Left, rect.Top, d, d, 180f, 90f);
-        path.AddArc(rect.Right - d, rect.Top, d, d, 270f, 90f);
-        path.AddLine(rect.Right, rect.Bottom, rect.Left, rect.Bottom);
-        path.CloseFigure();
-        return path;
-    }
-
-    public static GraphicsPath CreateBottomRoundedRectPath(RectangleF rect, float radius)
-    {
-        var path = new GraphicsPath();
-        float r = Math.Max(0f, Math.Min(radius, Math.Min(rect.Width / 2f, rect.Height)));
-        float d = r * 2f;
-
-        path.AddLine(rect.Left, rect.Top, rect.Right, rect.Top);
-        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0f, 90f);
-        path.AddArc(rect.Left, rect.Bottom - d, d, d, 90f, 90f);
-        path.CloseFigure();
-        return path;
-    }
-
-    public static bool HitTestRoundedRect(PointF pt, RectangleF rect, float radius)
-    {
-        if (!rect.Contains(pt))
-            return false;
-
-        float r = Math.Max(0f, Math.Min(radius, Math.Min(rect.Width, rect.Height) / 2f));
-        float innerLeft = rect.Left + r;
-        float innerRight = rect.Right - r;
-        float innerTop = rect.Top + r;
-        float innerBottom = rect.Bottom - r;
-
-        // Inside central cross regions
-        if ((pt.X >= innerLeft && pt.X <= innerRight) ||
-            (pt.Y >= innerTop && pt.Y <= innerBottom))
+        if (pt.X >= leftCapX && pt.X <= rightCapX)
         {
             return true;
         }
 
-        // Check nearest corner circle
-        float cx = pt.X < innerLeft ? innerLeft : innerRight;
-        float cy = pt.Y < innerTop ? innerTop : innerBottom;
-        float dx = pt.X - cx;
-        float dy = pt.Y - cy;
+        double capX = pt.X < leftCapX ? leftCapX : rightCapX;
+        double dx = pt.X - capX;
+        double dy = pt.Y - cy;
         return dx * dx + dy * dy <= r * r;
     }
 
-    public static bool HitTestCircle(PointF pt, RectangleF bounds)
+    /// <summary>
+    /// Hit-tests the red header drag band (including its rounded top corners, excluding the close button).
+    /// </summary>
+    public static bool HitTestHeaderDragArea(Point pt)
     {
-        float radius = Math.Min(bounds.Width, bounds.Height) / 2f;
-        float cx = bounds.Left + bounds.Width / 2f;
-        float cy = bounds.Top + bounds.Height / 2f;
-        float dx = pt.X - cx;
-        float dy = pt.Y - cy;
-        return dx * dx + dy * dy <= radius * radius;
+        if (!HeaderRect.Contains(pt) || HitTestCloseButton(pt))
+        {
+            return false;
+        }
+
+        double r = CardCornerRadius;
+        double topY = HeaderRect.Top + r;
+        if (pt.Y >= topY)
+        {
+            return true;
+        }
+
+        double leftX = HeaderRect.Left + r;
+        double rightX = HeaderRect.Right - r;
+        if (pt.X >= leftX && pt.X <= rightX)
+        {
+            return true;
+        }
+
+        double cx = pt.X < leftX ? leftX : rightX;
+        double dx = pt.X - cx;
+        double dy = pt.Y - topY;
+        return dx * dx + dy * dy <= r * r;
+    }
+
+    /// <summary>
+    /// Hit-tests the visible opaque card geometry (rounded card body, binding rings, and bottom pill),
+    /// excluding outer transparent padding and soft drop-shadow halos.
+    /// </summary>
+    public static bool HitTestOpaqueVisual(Point pt, bool pillPressed = false)
+    {
+        if (HitTestRoundedRect(pt, CardRect, CardCornerRadius))
+        {
+            return true;
+        }
+
+        if (HitTestPillButton(pt, pillPressed))
+        {
+            return true;
+        }
+
+        double ringTop = CardRect.Top - RingProtrudeTop;
+        double ringBottom = CardRect.Top + RingPenetrate + 2.5;
+        double halfRing = RingWidth * 0.5;
+        for (int i = 0; i < RingCount; i++)
+        {
+            double cx = GetRingCenterX(i);
+            var ringRect = new Rect(cx - halfRing, ringTop, RingWidth, ringBottom - ringTop);
+            if (HitTestRoundedRect(pt, ringRect, halfRing))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HitTestRoundedRect(Point pt, Rect rect, double radius)
+    {
+        if (!rect.Contains(pt))
+        {
+            return false;
+        }
+
+        double r = Math.Min(radius, Math.Min(rect.Width, rect.Height) * 0.5);
+        double innerLeft = rect.Left + r;
+        double innerRight = rect.Right - r;
+        double innerTop = rect.Top + r;
+        double innerBottom = rect.Bottom - r;
+
+        if ((pt.X >= innerLeft && pt.X <= innerRight) || (pt.Y >= innerTop && pt.Y <= innerBottom))
+        {
+            return true;
+        }
+
+        double cx = pt.X < innerLeft ? innerLeft : innerRight;
+        double cy = pt.Y < innerTop ? innerTop : innerBottom;
+        double dx = pt.X - cx;
+        double dy = pt.Y - cy;
+        return dx * dx + dy * dy <= r * r;
+    }
+
+    /// <summary>
+    /// Linearly interpolates between two colors channel-by-channel.
+    /// </summary>
+    public static Color LerpColor(Color a, Color b, double t)
+    {
+        t = Math.Clamp(t, 0.0, 1.0);
+        return Color.FromArgb(
+            (byte)Math.Round(a.A + (b.A - a.A) * t),
+            (byte)Math.Round(a.R + (b.R - a.R) * t),
+            (byte)Math.Round(a.G + (b.G - a.G) * t),
+            (byte)Math.Round(a.B + (b.B - a.B) * t));
     }
 }

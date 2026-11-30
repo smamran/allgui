@@ -16,10 +16,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR pCmdLine,
         return 1;
     }
 
-    AppccuteWindow window;
+    CguiWindow window;
     int exitCode = 1;
-    if (AppccuteWindow_Create(&window, hInstance, nCmdShow, L"Today", NULL, NULL, NULL, NULL)) {
-        exitCode = AppccuteWindow_RunMessageLoop();
+    if (CguiWindow_Create(&window, hInstance, nCmdShow, L"Today", NULL, NULL, NULL, NULL)) {
+        exitCode = CguiWindow_RunMessageLoop();
     }
 
     GdiplusShutdown(gdipToken);

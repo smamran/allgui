@@ -26,7 +26,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     wchar_t exe_path[MAX_PATH] = {0};
     DWORD len = GetModuleFileNameW(NULL, exe_path, MAX_PATH);
     if (len == 0 || len >= MAX_PATH) {
-        MessageBoxW(NULL, L"Failed to resolve executable path.", L"DeskPad Popup", MB_ICONERROR | MB_OK);
+        MessageBoxW(NULL, L"Failed to resolve executable path.", L"PyGUI", MB_ICONERROR | MB_OK);
         return 1;
     }
 
@@ -61,7 +61,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
     status = PyWideStringList_Append(&config.module_search_paths, dlls_path);
     if (PyStatus_Exception(status)) goto fail;
 
-    status = PyConfig_SetString(&config, &config.run_module, L"appcutepy");
+    status = PyConfig_SetString(&config, &config.run_module, L"pygui");
     if (PyStatus_Exception(status)) goto fail;
 
     status = Py_InitializeFromConfig(&config);
@@ -72,6 +72,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
 
 fail:
     PyConfig_Clear(&config);
-    MessageBoxW(NULL, L"Failed to initialize embedded Python runtime.", L"DeskPad Popup", MB_ICONERROR | MB_OK);
+    MessageBoxW(NULL, L"Failed to initialize embedded Python runtime.", L"PyGUI", MB_ICONERROR | MB_OK);
     return 1;
 }

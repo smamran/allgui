@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    apptauricute_lib::run()
+    taurigui_lib::run()
 }

@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "apptauricute",
+  "productName": "taurigui",
+  "mainBinaryName": "taurigui",
   "version": "0.1.0",
-  "identifier": "com.apptauricute.popup",
+  "identifier": "com.taurigui.popup",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Popup",
+        "title": "taurigui",
         "width": 492,
         "height": 622,
         "resizable": false,

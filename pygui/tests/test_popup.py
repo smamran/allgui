@@ -14,7 +14,7 @@ SRC = os.path.join(ROOT, "src")
 if SRC not in sys.path:
     sys.path.insert(0, SRC)
 
-from appcutepy import (  # noqa: E402
+from pygui import (  # noqa: E402
     LayeredPopupWindow,
     PopupConfig,
     PopupLayout,
@@ -32,7 +32,7 @@ from appcutepy import (  # noqa: E402
     pill_rect,
     premultiply_rgba,
 )
-from appcutepy.win32 import (  # noqa: E402
+from pygui.win32 import (  # noqa: E402
     VK_ESCAPE,
     WM_KEYDOWN,
     WM_LBUTTONDOWN,

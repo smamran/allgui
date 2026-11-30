@@ -6,11 +6,11 @@
 #include <cmath>
 #include <utility>
 
-namespace app {
+namespace cppgui {
 
 namespace {
 
-constexpr wchar_t kWindowClassName[] = L"CuteCalendarLayeredPopupClass";
+constexpr wchar_t kWindowClassName[] = L"CppGuiLayeredPopupClass";
 
 ATOM EnsureWindowClassRegistered(HINSTANCE instance, WNDPROC wndProc) {
     WNDCLASSEXW existing{};
@@ -25,7 +25,7 @@ ATOM EnsureWindowClassRegistered(HINSTANCE instance, WNDPROC wndProc) {
     wc.hInstance = instance;
     wc.hIcon = static_cast<HICON>(LoadImageW(
         instance,
-        MAKEINTRESOURCEW(IDI_APP_ICON),
+        MAKEINTRESOURCEW(IDI_CPPGUI_ICON),
         IMAGE_ICON,
         GetSystemMetrics(SM_CXICON),
         GetSystemMetrics(SM_CYICON),
@@ -33,7 +33,7 @@ ATOM EnsureWindowClassRegistered(HINSTANCE instance, WNDPROC wndProc) {
     ));
     wc.hIconSm = static_cast<HICON>(LoadImageW(
         instance,
-        MAKEINTRESOURCEW(IDI_APP_ICON),
+        MAKEINTRESOURCEW(IDI_CPPGUI_ICON),
         IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON),
         GetSystemMetrics(SM_CYSMICON),
@@ -880,4 +880,4 @@ void PopupWindow::PaintPillButton(Gdiplus::Graphics& g) const {
     }
 }
 
-} // namespace app
+} // namespace cppgui

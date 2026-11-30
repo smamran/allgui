@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>DotWinFormGui</RootNamespace>
+    <AssemblyName>dotwinformgui</AssemblyName>
+    <AssemblyTitle>dotwinformgui</AssemblyTitle>
+    <Product>dotwinformgui</Product>
+    <ApplicationIcon>Assets\dotwinformgui.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\dotwinformgui.ico" Condition="Exists('Assets\dotwinformgui.ico')" />
+  </ItemGroup>
+
+</Project>

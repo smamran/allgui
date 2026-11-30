@@ -137,7 +137,7 @@ impl ApplicationHandler for App {
         }
 
         let mut attrs = WindowAttributes::default()
-            .with_title("Popup Card")
+            .with_title("rustgui")
             .with_inner_size(LogicalSize::new(WINDOW_WIDTH as f64, WINDOW_HEIGHT as f64))
             .with_resizable(false)
             .with_decorations(false)

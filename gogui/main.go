@@ -3,8 +3,8 @@ package main
 import (
 	"log"
 
-	"appgocute/gfx"
-	"appgocute/popup"
+	"gogui/gfx"
+	"gogui/popup"
 )
 
 func main() {

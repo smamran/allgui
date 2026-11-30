@@ -12,7 +12,7 @@ import (
 	"golang.org/x/image/font"
 	"golang.org/x/sys/windows"
 
-	"appgocute/gfx"
+	"gogui/gfx"
 )
 
 var (
@@ -234,7 +234,7 @@ func Run(cfg Config) error {
 	defer pillFont.Close()
 
 	if cfg.Title == "" {
-		cfg.Title = "AppGoCute"
+		cfg.Title = "GoGUI"
 	}
 	if cfg.PillLabel == "" {
 		cfg.PillLabel = "Today"
@@ -260,7 +260,7 @@ func Run(cfg Config) error {
 	w.cursorHand, _, _ = procLoadCursorW.Call(0, uintptr(idcHand))
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
-	className, err := syscall.UTF16PtrFromString("AppGoCuteLayeredPopup")
+	className, err := syscall.UTF16PtrFromString("GoGUILayeredPopup")
 	if err != nil {
 		return err
 	}

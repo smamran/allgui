@@ -3,7 +3,7 @@
 
 #include <wchar.h>
 
-#define APPCCUTE_CLASS_NAME L"AppccuteLayeredPopupClass"
+#define CGUI_CLASS_NAME     L"CguiLayeredPopupClass"
 #define TIMER_PILL_HOVER    1
 #define PILL_HOVER_ANIM_MS  140.0f
 #define TIMER_INTERVAL_MS   16
@@ -16,20 +16,20 @@ static int signExtendHiword(LPARAM lp) {
     return (int)(short)(HIWORD((DWORD_PTR)lp));
 }
 
-static void startPillHoverAnimation(AppccuteWindow *win) {
+static void startPillHoverAnimation(CguiWindow *win) {
     if (!win || !win->state.hwnd) return;
     win->state.lastAnimTickMs = GetTickCount64();
     SetTimer(win->state.hwnd, TIMER_PILL_HOVER, TIMER_INTERVAL_MS, NULL);
 }
 
-static bool updateHoverAtPoint(AppccuteWindow *win, int px, int py) {
-    AppccuteState *s = &win->state;
+static bool updateHoverAtPoint(CguiWindow *win, int px, int py) {
+    CguiState *s = &win->state;
     int hitContentId = -1;
-    AppccuteHitZone zone = Appccute_HitTest(s, (REAL)px, (REAL)py, &hitContentId);
+    CguiHitZone zone = Cgui_HitTest(s, (REAL)px, (REAL)py, &hitContentId);
 
-    bool newCloseHovered = (zone == APPCCUTE_HIT_CLOSE);
-    bool newPillHovered = (zone == APPCCUTE_HIT_PILL);
-    int newContentHovered = (zone == APPCCUTE_HIT_CONTENT) ? hitContentId : -1;
+    bool newCloseHovered = (zone == CGUI_HIT_CLOSE);
+    bool newPillHovered = (zone == CGUI_HIT_PILL);
+    int newContentHovered = (zone == CGUI_HIT_CONTENT) ? hitContentId : -1;
 
     bool changed = false;
     if (newCloseHovered != s->closeHovered) {
@@ -48,8 +48,8 @@ static bool updateHoverAtPoint(AppccuteWindow *win, int px, int py) {
     return changed;
 }
 
-static void onHoverTimer(AppccuteWindow *win) {
-    AppccuteState *s = &win->state;
+static void onHoverTimer(CguiWindow *win) {
+    CguiState *s = &win->state;
     ULONGLONG now = GetTickCount64();
     ULONGLONG elapsed = (now >= s->lastAnimTickMs) ? (now - s->lastAnimTickMs) : 0;
     s->lastAnimTickMs = now;
@@ -73,13 +73,13 @@ static void onHoverTimer(AppccuteWindow *win) {
     RenderPopupFrame(&win->surface, s);
 }
 
-static LRESULT CALLBACK AppccuteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    AppccuteWindow *win = (AppccuteWindow *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    CguiWindow *win = (CguiWindow *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
 
     switch (msg) {
     case WM_NCCREATE: {
         CREATESTRUCTW *cs = (CREATESTRUCTW *)lParam;
-        win = (AppccuteWindow *)cs->lpCreateParams;
+        win = (CguiWindow *)cs->lpCreateParams;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)win);
         if (win) {
             win->state.hwnd = hwnd;
@@ -122,8 +122,8 @@ static LRESULT CALLBACK AppccuteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             POINT pt;
             GetCursorPos(&pt);
             ScreenToClient(hwnd, &pt);
-            AppccuteHitZone zone = Appccute_HitTest(&win->state, (REAL)pt.x, (REAL)pt.y, NULL);
-            LPCWSTR cursorId = (zone == APPCCUTE_HIT_CLOSE || zone == APPCCUTE_HIT_PILL)
+            CguiHitZone zone = Cgui_HitTest(&win->state, (REAL)pt.x, (REAL)pt.y, NULL);
+            LPCWSTR cursorId = (zone == CGUI_HIT_CLOSE || zone == CGUI_HIT_PILL)
                 ? IDC_HAND
                 : IDC_ARROW;
             SetCursor(LoadCursorW(NULL, cursorId));
@@ -134,7 +134,7 @@ static LRESULT CALLBACK AppccuteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
     case WM_MOUSEMOVE: {
         if (!win) break;
-        AppccuteState *s = &win->state;
+        CguiState *s = &win->state;
 
         if (s->dragging) {
             POINT cur;
@@ -162,7 +162,7 @@ static LRESULT CALLBACK AppccuteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
     case WM_MOUSELEAVE: {
         if (!win) break;
-        AppccuteState *s = &win->state;
+        CguiState *s = &win->state;
         s->mouseTracked = false;
 
         bool changed = false;
@@ -187,21 +187,21 @@ static LRESULT CALLBACK AppccuteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
     case WM_LBUTTONDOWN: {
         if (!win) break;
-        AppccuteState *s = &win->state;
+        CguiState *s = &win->state;
         int px = signExtendLoword(lParam);
         int py = signExtendHiword(lParam);
         int cid = -1;
-        AppccuteHitZone zone = Appccute_HitTest(s, (REAL)px, (REAL)py, &cid);
+        CguiHitZone zone = Cgui_HitTest(s, (REAL)px, (REAL)py, &cid);
 
-        if (zone == APPCCUTE_HIT_CLOSE) {
+        if (zone == CGUI_HIT_CLOSE) {
             s->closePressed = true;
             SetCapture(hwnd);
             RenderPopupFrame(&win->surface, s);
-        } else if (zone == APPCCUTE_HIT_PILL) {
+        } else if (zone == CGUI_HIT_PILL) {
             s->pillPressed = true;
             SetCapture(hwnd);
             RenderPopupFrame(&win->surface, s);
-        } else if (zone == APPCCUTE_HIT_HEADER) {
+        } else if (zone == CGUI_HIT_HEADER) {
             RECT wr = {0};
             GetWindowRect(hwnd, &wr);
             GetCursorPos(&s->dragStartCursor);
@@ -209,7 +209,7 @@ static LRESULT CALLBACK AppccuteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
             s->dragStartWindow.y = wr.top;
             s->dragging = true;
             SetCapture(hwnd);
-        } else if (zone == APPCCUTE_HIT_CONTENT) {
+        } else if (zone == CGUI_HIT_CONTENT) {
             s->pressedContentId = cid;
             SetCapture(hwnd);
             RenderPopupFrame(&win->surface, s);
@@ -219,7 +219,7 @@ static LRESULT CALLBACK AppccuteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
     case WM_LBUTTONUP: {
         if (!win) break;
-        AppccuteState *s = &win->state;
+        CguiState *s = &win->state;
         int px = signExtendLoword(lParam);
         int py = signExtendHiword(lParam);
 
@@ -230,7 +230,7 @@ static LRESULT CALLBACK AppccuteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         }
 
         if (s->closePressed) {
-            bool inside = Appccute_HitTestCloseButton((REAL)px, (REAL)py);
+            bool inside = Cgui_HitTestCloseButton((REAL)px, (REAL)py);
             s->closePressed = false;
             ReleaseCapture();
             if (inside) {
@@ -243,7 +243,7 @@ static LRESULT CALLBACK AppccuteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         }
 
         if (s->pillPressed) {
-            bool inside = Appccute_HitTestPillButton((REAL)px, (REAL)py, true);
+            bool inside = Cgui_HitTestPillButton((REAL)px, (REAL)py, true);
             s->pillPressed = false;
             ReleaseCapture();
             updateHoverAtPoint(win, px, py);
@@ -266,7 +266,7 @@ static LRESULT CALLBACK AppccuteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
     case WM_CAPTURECHANGED: {
         if (!win) break;
-        AppccuteState *s = &win->state;
+        CguiState *s = &win->state;
         bool needRender = s->closePressed || s->pillPressed || (s->pressedContentId >= 0);
         s->dragging = false;
         s->closePressed = false;
@@ -319,8 +319,8 @@ static LRESULT CALLBACK AppccuteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-bool AppccuteWindow_Create(
-    AppccuteWindow *win,
+bool CguiWindow_Create(
+    CguiWindow *win,
     HINSTANCE hInstance,
     int nCmdShow,
     const WCHAR *pillLabel,
@@ -330,7 +330,7 @@ bool AppccuteWindow_Create(
     void *userData)
 {
     if (!win) return false;
-    *win = (AppccuteWindow){0};
+    *win = (CguiWindow){0};
 
     win->state.hoveredContentId = -1;
     win->state.pressedContentId = -1;
@@ -353,20 +353,20 @@ bool AppccuteWindow_Create(
         }
     }
 
-    if (!RenderSurface_Create(&win->surface, APPCCUTE_WIN_W, APPCCUTE_WIN_H)) {
+    if (!RenderSurface_Create(&win->surface, CGUI_WIN_W, CGUI_WIN_H)) {
         return false;
     }
 
     WNDCLASSEXW wc = {0};
     wc.cbSize = sizeof(WNDCLASSEXW);
     wc.style = CS_HREDRAW | CS_VREDRAW;
-    wc.lpfnWndProc = AppccuteWndProc;
+    wc.lpfnWndProc = CguiWndProc;
     wc.hInstance = hInstance;
     wc.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_APPICON));
     wc.hIconSm = (HICON)LoadImageW(
         hInstance, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
     wc.hCursor = NULL;
-    wc.lpszClassName = APPCCUTE_CLASS_NAME;
+    wc.lpszClassName = CGUI_CLASS_NAME;
 
     if (!RegisterClassExW(&wc)) {
         DWORD err = GetLastError();
@@ -378,18 +378,18 @@ bool AppccuteWindow_Create(
 
     RECT workArea = { 0, 0, 1280, 720 };
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
-    int posX = workArea.left + ((workArea.right - workArea.left) - APPCCUTE_WIN_W) / 2;
-    int posY = workArea.top + ((workArea.bottom - workArea.top) - APPCCUTE_WIN_H) / 2;
+    int posX = workArea.left + ((workArea.right - workArea.left) - CGUI_WIN_W) / 2;
+    int posY = workArea.top + ((workArea.bottom - workArea.top) - CGUI_WIN_H) / 2;
 
     HWND hwnd = CreateWindowExW(
         WS_EX_LAYERED,
-        APPCCUTE_CLASS_NAME,
-        L"appccute",
+        CGUI_CLASS_NAME,
+        L"cgui",
         WS_POPUP,
         posX,
         posY,
-        APPCCUTE_WIN_W,
-        APPCCUTE_WIN_H,
+        CGUI_WIN_W,
+        CGUI_WIN_H,
         NULL,
         NULL,
         hInstance,
@@ -406,7 +406,7 @@ bool AppccuteWindow_Create(
     return true;
 }
 
-int AppccuteWindow_RunMessageLoop(void) {
+int CguiWindow_RunMessageLoop(void) {
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         TranslateMessage(&msg);

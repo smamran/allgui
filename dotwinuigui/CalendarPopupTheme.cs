@@ -2,7 +2,7 @@ using Microsoft.UI;
 using Windows.Foundation;
 using Windows.UI;
 
-namespace appcs11winui;
+namespace dotwinuigui;
 
 /// <summary>
 /// Centralizes exact geometry, colors, gradients, shadow parameters, and hit-testing helpers

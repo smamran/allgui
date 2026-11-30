@@ -181,14 +181,14 @@ static void drawMultiLayerShadow(
     }
 }
 
-static void drawDarkBody(GpGraphics *g, const AppccuteState *state) {
-    const REAL x = APPCCUTE_CARD_X;
-    const REAL y = APPCCUTE_BODY_Y;
-    const REAL w = (REAL)APPCCUTE_CARD_W;
-    const REAL h = (REAL)APPCCUTE_BODY_H;
+static void drawDarkBody(GpGraphics *g, const CguiState *state) {
+    const REAL x = CGUI_CARD_X;
+    const REAL y = CGUI_BODY_Y;
+    const REAL w = (REAL)CGUI_CARD_W;
+    const REAL h = (REAL)CGUI_BODY_H;
 
     /* Extend 1px under the header seam so row y=124 has 100% opaque coverage */
-    GpPath *bodyPath = createBottomRoundRectPath(x, y - 1.0f, w, h + 1.0f, APPCCUTE_CARD_RADIUS);
+    GpPath *bodyPath = createBottomRoundRectPath(x, y - 1.0f, w, h + 1.0f, CGUI_CARD_RADIUS);
     if (bodyPath) {
         GpPointF p1 = { x, y - 0.5f };
         GpPointF p2 = { x, y + h + 0.5f };
@@ -213,7 +213,7 @@ static void drawDarkBody(GpGraphics *g, const AppccuteState *state) {
 
     /* 1px subtle inner border along left, bottom arc, and right edges (0.6px inset) */
     {
-        GpPath *borderPath = createBodyInnerBorderPath(x, y, w, h, APPCCUTE_CARD_RADIUS);
+        GpPath *borderPath = createBodyInnerBorderPath(x, y, w, h, CGUI_CARD_RADIUS);
         GpPen *borderPen = NULL;
         if (borderPath && GdipCreatePen1(GDIP_ARGB(20, 255, 255, 255), 1.0f, GpUnitPixel, &borderPen) == GpOk && borderPen) {
             GdipSetPenLineJoin(borderPen, GpLineJoinRound);
@@ -226,22 +226,22 @@ static void drawDarkBody(GpGraphics *g, const AppccuteState *state) {
     /* Extensible middle content area (x=56, y=140, w=380, h=385), clean by default */
     if (state && state->paintContent) {
         GpRectF contentRect = {
-            APPCCUTE_CONTENT_X,
-            APPCCUTE_CONTENT_Y,
-            APPCCUTE_CONTENT_W,
-            APPCCUTE_CONTENT_H
+            CGUI_CONTENT_X,
+            CGUI_CONTENT_Y,
+            CGUI_CONTENT_W,
+            CGUI_CONTENT_H
         };
         state->paintContent(g, &contentRect, state);
     }
 }
 
 static void drawRedHeader(GpGraphics *g) {
-    const REAL x = APPCCUTE_CARD_X;
-    const REAL y = APPCCUTE_HEADER_Y;
-    const REAL w = (REAL)APPCCUTE_CARD_W;
-    const REAL h = (REAL)APPCCUTE_HEADER_H;
+    const REAL x = CGUI_CARD_X;
+    const REAL y = CGUI_HEADER_Y;
+    const REAL w = (REAL)CGUI_CARD_W;
+    const REAL h = (REAL)CGUI_HEADER_H;
 
-    GpPath *headerPath = createTopRoundRectPath(x, y, w, h, APPCCUTE_CARD_RADIUS);
+    GpPath *headerPath = createTopRoundRectPath(x, y, w, h, CGUI_CARD_RADIUS);
     if (headerPath) {
         GpPointF p1 = { x, y - 0.5f };
         GpPointF p2 = { x, y + h + 0.5f };
@@ -261,7 +261,7 @@ static void drawRedHeader(GpGraphics *g) {
 
     /* Glossy inner highlight along the top rounded curve (0.75px inset, 1.3px stroke) */
     {
-        GpPath *glossPath = createHeaderTopGlossPath(x, y, w, APPCCUTE_CARD_RADIUS);
+        GpPath *glossPath = createHeaderTopGlossPath(x, y, w, CGUI_CARD_RADIUS);
         GpPen *glossPen = NULL;
         if (glossPath && GdipCreatePen1(GDIP_ARGB(62, 255, 255, 255), 1.3f, GpUnitPixel, &glossPen) == GpOk && glossPen) {
             GdipSetPenLineJoin(glossPen, GpLineJoinRound);
@@ -282,17 +282,17 @@ static void drawRedHeader(GpGraphics *g) {
 }
 
 static void drawSingleBindingRing(GpGraphics *g, REAL cx) {
-    const REAL ringTop = APPCCUTE_CARD_Y - APPCCUTE_RING_PROTRUDE_TOP; /* 20.0 */
-    const REAL grommetY = APPCCUTE_CARD_Y + APPCCUTE_RING_PENETRATE;   /* 65.0 */
-    const REAL ringBottom = grommetY + 2.5f;                           /* 67.5 */
-    const REAL ringW = APPCCUTE_RING_WIDTH;                            /* 13.0 */
+    const REAL ringTop = CGUI_CARD_Y - CGUI_RING_PROTRUDE_TOP; /* 20.0 */
+    const REAL grommetY = CGUI_CARD_Y + CGUI_RING_PENETRATE;   /* 65.0 */
+    const REAL ringBottom = grommetY + 2.5f;                   /* 67.5 */
+    const REAL ringW = CGUI_RING_WIDTH;                        /* 13.0 */
     const REAL ringLeft = cx - ringW * 0.5f;
-    const REAL ringRadius = ringW * 0.5f;                              /* 6.5 */
-    const REAL ringH = ringBottom - ringTop;                           /* 47.5 */
+    const REAL ringRadius = ringW * 0.5f;                      /* 6.5 */
+    const REAL ringH = ringBottom - ringTop;                   /* 47.5 */
 
     /* 1. Cast shadow onto header: rounded capsule (cx - 8.5, cardTop + 1.0, 18.0, 24.0) */
     {
-        GpPath *shadowPath = createRoundRectPath(cx - 8.5f, APPCCUTE_CARD_Y + 1.0f, 18.0f, 24.0f, 9.0f);
+        GpPath *shadowPath = createRoundRectPath(cx - 8.5f, CGUI_CARD_Y + 1.0f, 18.0f, 24.0f, 9.0f);
         GpSolidFill *shadowBrush = NULL;
         if (shadowPath && GdipCreateSolidFill(GDIP_ARGB(55, 0, 0, 0), &shadowBrush) == GpOk && shadowBrush) {
             GdipFillPath(g, (GpBrush *)shadowBrush, shadowPath);
@@ -317,7 +317,7 @@ static void drawSingleBindingRing(GpGraphics *g, REAL cx) {
 
     /* 3. Dark hole interior: circle at (cx, grommetY), r = 10.5, radial gradient shifted y + 1.5 */
     {
-        const REAL rHole = APPCCUTE_GROMMET_RADIUS;
+        const REAL rHole = CGUI_GROMMET_RADIUS;
         GpPath *holePath = NULL;
         if (GdipCreatePath(GpFillModeAlternate, &holePath) == GpOk && holePath) {
             GdipAddPathEllipse(holePath, cx - rHole, grommetY - rHole, rHole * 2.0f, rHole * 2.0f);
@@ -428,17 +428,17 @@ static void drawSingleBindingRing(GpGraphics *g, REAL cx) {
 }
 
 static void drawBindingRings(GpGraphics *g) {
-    const REAL span = (REAL)APPCCUTE_CARD_W - 2.0f * APPCCUTE_RING_INSET; /* 280.0 */
-    for (int i = 0; i < APPCCUTE_RING_COUNT; ++i) {
-        REAL cx = APPCCUTE_CARD_X + APPCCUTE_RING_INSET + span * ((REAL)i / (REAL)(APPCCUTE_RING_COUNT - 1));
+    const REAL span = (REAL)CGUI_CARD_W - 2.0f * CGUI_RING_INSET; /* 280.0 */
+    for (int i = 0; i < CGUI_RING_COUNT; ++i) {
+        REAL cx = CGUI_CARD_X + CGUI_RING_INSET + span * ((REAL)i / (REAL)(CGUI_RING_COUNT - 1));
         drawSingleBindingRing(g, cx);
     }
 }
 
-static void drawCloseButton(GpGraphics *g, const AppccuteState *state) {
-    const REAL x = APPCCUTE_CLOSE_X;
-    const REAL y = APPCCUTE_CLOSE_Y;
-    const REAL sz = APPCCUTE_CLOSE_SIZE;
+static void drawCloseButton(GpGraphics *g, const CguiState *state) {
+    const REAL x = CGUI_CLOSE_X;
+    const REAL y = CGUI_CLOSE_Y;
+    const REAL sz = CGUI_CLOSE_SIZE;
     const bool hovered = state && state->closeHovered;
     const bool pressed = state && state->closePressed;
 
@@ -481,15 +481,15 @@ static void drawCloseButton(GpGraphics *g, const AppccuteState *state) {
     }
 }
 
-static void drawPillButton(GpGraphics *g, const AppccuteState *state) {
+static void drawPillButton(GpGraphics *g, const CguiState *state) {
     const bool pressed = state && state->pillPressed;
     const REAL hoverT = state ? clampf(state->pillHoverAnim, 0.0f, 1.0f) : 0.0f;
 
-    const REAL px = APPCCUTE_PILL_X;
-    const REAL py = APPCCUTE_PILL_Y + (pressed ? 1.5f : 0.0f);
-    const REAL pw = APPCCUTE_PILL_W;
-    const REAL ph = APPCCUTE_PILL_H;
-    const REAL pr = APPCCUTE_PILL_RADIUS;
+    const REAL px = CGUI_PILL_X;
+    const REAL py = CGUI_PILL_Y + (pressed ? 1.5f : 0.0f);
+    const REAL pw = CGUI_PILL_W;
+    const REAL ph = CGUI_PILL_H;
+    const REAL pr = CGUI_PILL_RADIUS;
 
     /* 1. Multi-layer drop shadow underneath */
     if (pressed) {
@@ -683,7 +683,7 @@ void RenderSurface_Destroy(RenderSurface *surface) {
     surface->bits = NULL;
 }
 
-void RenderPopupToSurface(RenderSurface *surface, const AppccuteState *state) {
+void RenderPopupToSurface(RenderSurface *surface, const CguiState *state) {
     if (!surface || !surface->graphics) return;
     GpGraphics *g = surface->graphics;
 
@@ -692,11 +692,11 @@ void RenderPopupToSurface(RenderSurface *surface, const AppccuteState *state) {
     /* 1. Card Outer Drop Shadow (18 layers) */
     drawMultiLayerShadow(
         g,
-        APPCCUTE_CARD_X,
-        APPCCUTE_CARD_Y,
-        (REAL)APPCCUTE_CARD_W,
-        (REAL)APPCCUTE_CARD_H,
-        APPCCUTE_CARD_RADIUS,
+        CGUI_CARD_X,
+        CGUI_CARD_Y,
+        (REAL)CGUI_CARD_W,
+        (REAL)CGUI_CARD_H,
+        CGUI_CARD_RADIUS,
         18,
         24.0f,
         10.0f,
@@ -724,7 +724,7 @@ void RenderPopupToSurface(RenderSurface *surface, const AppccuteState *state) {
     GdipFlush(g, GpFlushIntentionSync);
 }
 
-bool RenderPopupFrame(RenderSurface *surface, const AppccuteState *state) {
+bool RenderPopupFrame(RenderSurface *surface, const CguiState *state) {
     if (!surface || !state || !state->hwnd) return false;
 
     RenderPopupToSurface(surface, state);
@@ -769,62 +769,62 @@ static bool pointInRoundedRect(REAL px, REAL py, REAL x, REAL y, REAL w, REAL h,
     return (dx * dx + dy * dy) <= (r * r);
 }
 
-bool Appccute_HitTestCloseButton(REAL x, REAL y) {
-    const REAL r = APPCCUTE_CLOSE_SIZE * 0.5f;
-    const REAL cx = APPCCUTE_CLOSE_X + r;
-    const REAL cy = APPCCUTE_CLOSE_Y + r;
+bool Cgui_HitTestCloseButton(REAL x, REAL y) {
+    const REAL r = CGUI_CLOSE_SIZE * 0.5f;
+    const REAL cx = CGUI_CLOSE_X + r;
+    const REAL cy = CGUI_CLOSE_Y + r;
     const REAL dx = x - cx;
     const REAL dy = y - cy;
     return (dx * dx + dy * dy) <= (r * r);
 }
 
-bool Appccute_HitTestPillButton(REAL x, REAL y, bool pressed) {
-    const REAL py = APPCCUTE_PILL_Y + (pressed ? 1.5f : 0.0f);
-    return pointInRoundedRect(x, y, APPCCUTE_PILL_X, py, APPCCUTE_PILL_W, APPCCUTE_PILL_H, APPCCUTE_PILL_RADIUS);
+bool Cgui_HitTestPillButton(REAL x, REAL y, bool pressed) {
+    const REAL py = CGUI_PILL_Y + (pressed ? 1.5f : 0.0f);
+    return pointInRoundedRect(x, y, CGUI_PILL_X, py, CGUI_PILL_W, CGUI_PILL_H, CGUI_PILL_RADIUS);
 }
 
-bool Appccute_HitTestHeaderBand(REAL x, REAL y) {
-    if (y < APPCCUTE_HEADER_Y || y >= APPCCUTE_BODY_Y) {
+bool Cgui_HitTestHeaderBand(REAL x, REAL y) {
+    if (y < CGUI_HEADER_Y || y >= CGUI_BODY_Y) {
         return false;
     }
     /* Rounded top corners (r = 22), square bottom corners */
-    if (y >= APPCCUTE_HEADER_Y + APPCCUTE_CARD_RADIUS) {
-        return x >= APPCCUTE_CARD_X && x <= APPCCUTE_CARD_RIGHT;
+    if (y >= CGUI_HEADER_Y + CGUI_CARD_RADIUS) {
+        return x >= CGUI_CARD_X && x <= CGUI_CARD_RIGHT;
     }
     return pointInRoundedRect(
         x, y,
-        APPCCUTE_CARD_X, APPCCUTE_HEADER_Y,
-        (REAL)APPCCUTE_CARD_W, (REAL)APPCCUTE_HEADER_H + APPCCUTE_CARD_RADIUS,
-        APPCCUTE_CARD_RADIUS);
+        CGUI_CARD_X, CGUI_HEADER_Y,
+        (REAL)CGUI_CARD_W, (REAL)CGUI_HEADER_H + CGUI_CARD_RADIUS,
+        CGUI_CARD_RADIUS);
 }
 
-AppccuteHitZone Appccute_HitTest(const AppccuteState *state, REAL x, REAL y, int *outContentId) {
+CguiHitZone Cgui_HitTest(const CguiState *state, REAL x, REAL y, int *outContentId) {
     if (outContentId) *outContentId = -1;
 
-    if (Appccute_HitTestCloseButton(x, y)) {
-        return APPCCUTE_HIT_CLOSE;
+    if (Cgui_HitTestCloseButton(x, y)) {
+        return CGUI_HIT_CLOSE;
     }
-    if (Appccute_HitTestPillButton(x, y, state ? state->pillPressed : false)) {
-        return APPCCUTE_HIT_PILL;
+    if (Cgui_HitTestPillButton(x, y, state ? state->pillPressed : false)) {
+        return CGUI_HIT_PILL;
     }
-    if (Appccute_HitTestHeaderBand(x, y)) {
-        return APPCCUTE_HIT_HEADER;
+    if (Cgui_HitTestHeaderBand(x, y)) {
+        return CGUI_HIT_HEADER;
     }
     if (state && state->hitTestContent) {
         GpRectF contentRect = {
-            APPCCUTE_CONTENT_X,
-            APPCCUTE_CONTENT_Y,
-            APPCCUTE_CONTENT_W,
-            APPCCUTE_CONTENT_H
+            CGUI_CONTENT_X,
+            CGUI_CONTENT_Y,
+            CGUI_CONTENT_W,
+            CGUI_CONTENT_H
         };
         if (x >= contentRect.X && x < contentRect.X + contentRect.Width &&
             y >= contentRect.Y && y < contentRect.Y + contentRect.Height) {
             int cid = state->hitTestContent(x, y, &contentRect, state);
             if (cid >= 0) {
                 if (outContentId) *outContentId = cid;
-                return APPCCUTE_HIT_CONTENT;
+                return CGUI_HIT_CONTENT;
             }
         }
     }
-    return APPCCUTE_HIT_NONE;
+    return CGUI_HIT_NONE;
 }

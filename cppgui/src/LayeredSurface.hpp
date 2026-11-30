@@ -6,7 +6,7 @@
 
 #include <memory>
 
-namespace app {
+namespace cppgui {
 
 /// Manages a top-down 32-bit premultiplied ARGB DIB section and presents it
 /// to a WS_EX_LAYERED window via UpdateLayeredWindow(..., ULW_ALPHA).
@@ -41,4 +41,4 @@ private:
     void* bits_ = nullptr;
 };
 
-} // namespace app
+} // namespace cppgui

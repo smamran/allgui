@@ -727,7 +727,7 @@ mod tests {
         assert_eq!(pill_px[3], 255);
         assert!(pill_px[0] > 230 && pill_px[1] > 160 && pill_px[2] < 40);
 
-        if let Ok(path) = std::env::var("APPRUSTCUTE_PREVIEW_PNG") {
+        if let Ok(path) = std::env::var("RUSTGUI_PREVIEW_PNG") {
             pixmap.save_png(path).expect("save preview png");
         }
     }

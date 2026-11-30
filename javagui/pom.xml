@@ -3,13 +3,13 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>com.appjcute</groupId>
-    <artifactId>frameless-popup</artifactId>
+    <groupId>com.javagui</groupId>
+    <artifactId>javagui</artifactId>
     <version>1.0.0</version>
     <packaging>jar</packaging>
 
-    <name>Frameless Translucent Popup Window</name>
-    <description>Per-pixel translucent Swing + Java2D frameless desktop popup window</description>
+    <name>javagui</name>
+    <description>Per-pixel translucent Swing + Java 2D frameless desktop popup window</description>
 
     <properties>
         <maven.compiler.release>25</maven.compiler.release>
@@ -17,6 +17,7 @@
     </properties>
 
     <build>
+        <finalName>javagui</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -33,7 +34,7 @@
                 <configuration>
                     <archive>
                         <manifest>
-                            <mainClass>com.appjcute.popup.Main</mainClass>
+                            <mainClass>com.javagui.popup.Main</mainClass>
                         </manifest>
                     </archive>
                 </configuration>
@@ -43,7 +44,7 @@
                 <artifactId>exec-maven-plugin</artifactId>
                 <version>3.5.0</version>
                 <configuration>
-                    <mainClass>com.appjcute.popup.Main</mainClass>
+                    <mainClass>com.javagui.popup.Main</mainClass>
                 </configuration>
             </plugin>
         </plugins>

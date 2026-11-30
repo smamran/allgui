@@ -1,23 +1,27 @@
 cmake_minimum_required(VERSION 3.20)
-project(CuteCalendarPopup LANGUAGES CXX)
+project(cppgui LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_executable(CuteCalendarPopup WIN32
+add_executable(cppgui WIN32
     src/main.cpp
     src/LayeredSurface.cpp
     src/PopupWindow.cpp
-    res/app.rc
+    res/cppgui.rc
 )
 
-target_include_directories(CuteCalendarPopup PRIVATE
+set_target_properties(cppgui PROPERTIES
+    OUTPUT_NAME "cppgui"
+)
+
+target_include_directories(cppgui PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/res
 )
 
-target_compile_definitions(CuteCalendarPopup PRIVATE
+target_compile_definitions(cppgui PRIVATE
     UNICODE
     _UNICODE
     NOMINMAX
@@ -25,15 +29,15 @@ target_compile_definitions(CuteCalendarPopup PRIVATE
 )
 
 if(MSVC)
-    target_compile_options(CuteCalendarPopup PRIVATE /W4 /permissive-)
+    target_compile_options(cppgui PRIVATE /W4 /permissive-)
 else()
-    target_compile_options(CuteCalendarPopup PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(cppgui PRIVATE -Wall -Wextra -Wpedantic)
     if(MINGW)
-        target_link_options(CuteCalendarPopup PRIVATE -municode)
+        target_link_options(cppgui PRIVATE -municode)
     endif()
 endif()
 
-target_link_libraries(CuteCalendarPopup PRIVATE
+target_link_libraries(cppgui PRIVATE
     user32
     gdi32
     gdiplus

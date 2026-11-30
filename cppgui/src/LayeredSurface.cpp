@@ -2,7 +2,7 @@
 
 #include <cstring>
 
-namespace app {
+namespace cppgui {
 
 LayeredSurface::~LayeredSurface() {
     Destroy();
@@ -121,4 +121,4 @@ bool LayeredSurface::Present(HWND hwnd, const POINT* dstPos) const {
     return ok != FALSE;
 }
 
-} // namespace app
+} // namespace cppgui

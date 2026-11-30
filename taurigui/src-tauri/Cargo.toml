@@ -1,12 +1,12 @@
 [package]
-name = "apptauricute"
+name = "taurigui"
 version = "0.1.0"
 description = "Frameless per-pixel transparent Tauri 2.0 desktop popup window"
 authors = ["Developer"]
 edition = "2021"
 
 [lib]
-name = "apptauricute_lib"
+name = "taurigui_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

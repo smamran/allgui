@@ -1,6 +1,6 @@
-#ifndef APPCCUTE_RESOURCE_H
-#define APPCCUTE_RESOURCE_H
+#ifndef CGUI_RESOURCE_H
+#define CGUI_RESOURCE_H
 
 #define IDI_APPICON 101
 
-#endif /* APPCCUTE_RESOURCE_H */
+#endif /* CGUI_RESOURCE_H */

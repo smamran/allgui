@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"appgocute/gfx"
+	"gogui/gfx"
 )
 
 func TestLayoutGeometry(t *testing.T) {

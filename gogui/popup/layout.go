@@ -3,7 +3,7 @@ package popup
 import (
 	"math"
 
-	"appgocute/gfx"
+	"gogui/gfx"
 )
 
 const (

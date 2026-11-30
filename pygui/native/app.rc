@@ -16,12 +16,12 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName", "AppCutePy"
-            VALUE "FileDescription", "DeskPad Layered Popup Window"
+            VALUE "CompanyName", "PyGUI"
+            VALUE "FileDescription", "PyGUI Layered Popup Window"
             VALUE "FileVersion", "1.0.0.0"
-            VALUE "InternalName", "DeskPadPopup"
-            VALUE "OriginalFilename", "DeskPadPopup.exe"
-            VALUE "ProductName", "DeskPad Popup"
+            VALUE "InternalName", "pygui"
+            VALUE "OriginalFilename", "pygui.exe"
+            VALUE "ProductName", "PyGUI"
             VALUE "ProductVersion", "1.0.0.0"
         END
     END

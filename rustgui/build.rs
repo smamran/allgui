@@ -3,16 +3,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
-    println!("cargo:rerun-if-changed=assets/app.rc");
-    println!("cargo:rerun-if-changed=assets/app.ico");
+    println!("cargo:rerun-if-changed=assets/rustgui.rc");
+    println!("cargo:rerun-if-changed=assets/rustgui.ico");
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
-    let res_path = out_dir.join("app.res");
-    let rc_input = Path::new("assets/app.rc");
+    let res_path = out_dir.join("rustgui.res");
+    let rc_input = Path::new("assets/rustgui.rc");
 
     let Some(rc_exe) = find_rc_exe() else {
         println!("cargo:warning=Windows SDK rc.exe not found; skipping .exe icon embedding");

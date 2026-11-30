@@ -1,5 +1,5 @@
 [package]
-name = "apprustcute"
+name = "rustgui"
 version = "0.1.0"
 edition = "2021"
 description = "Frameless, per-pixel transparent desktop popup window in pure Rust using winit and tiny-skia"

@@ -7,11 +7,11 @@
 #include <optional>
 #include <string>
 
-namespace app {
+namespace cppgui {
 
 struct PopupConfig {
     std::wstring pillLabel = L"Today";
-    std::wstring windowTitle = L"Calendar";
+    std::wstring windowTitle = L"cppgui";
     std::optional<POINT> initialPosition;
     bool quitOnDestroy = true;
     std::function<void()> onPillClick;
@@ -104,4 +104,4 @@ private:
     bool pillAnimActive_ = false;
 };
 
-} // namespace app
+} // namespace cppgui

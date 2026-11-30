@@ -1,0 +1,63 @@
+{
+  "name": "electrongui",
+  "version": "1.0.0",
+  "description": "Frameless, per-pixel transparent desktop popup window in Electron and TypeScript with an anti-aliased HTML5 Canvas renderer.",
+  "main": "dist/main.js",
+  "scripts": {
+    "generate:icon": "tsc -p tsconfig.scripts.json && node dist-scripts/generate-icon.js",
+    "build": "tsc -p tsconfig.json && esbuild src/renderer/main.ts --bundle --platform=browser --format=iife --outfile=dist/renderer/main.js && node scripts/copy-assets.js",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder --win --x64",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.3"
+  },
+  "build": {
+    "appId": "com.electrongui.app",
+    "productName": "electrongui",
+    "executableName": "electrongui",
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "files": [
+      "dist/**/*",
+      "assets/icon.ico",
+      "assets/icon.png",
+      "package.json",
+      "!dist-scripts/**",
+      "!scripts/**",
+      "!src/**"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico"
+    }
+  }
+}
