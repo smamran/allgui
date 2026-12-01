@@ -4,9 +4,12 @@ import {
   advanceGlitter,
   createCalendarContentHooks,
   createInitialCalendarState,
+  getLocalToday,
   hitTestCalendarDay,
   stepMonth,
+  stepYear,
   stopGlitter,
+  syncFocusedDateForNavigation,
   triggerTodayJumpAndGlitter,
 } from "./popup/calendar";
 import { isPointInCircle, isPointInPill } from "./popup/geometry";
@@ -155,15 +158,43 @@ export function mountPopup(
     state.watermarkImage = watermark;
   }
 
-  const navigateMonth = (delta: number): void => {
-    const next = stepMonth(calendar.viewYear, calendar.viewMonth, delta);
-    calendar.viewYear = next.year;
-    calendar.viewMonth = next.month;
+  const applyCalendarView = (
+    nextYear: number,
+    nextMonth: number,
+    syncFocus: boolean,
+  ): void => {
+    const prevYear = calendar.viewYear;
+    const prevMonth = calendar.viewMonth;
+    if (nextYear === prevYear && nextMonth === prevMonth) {
+      return;
+    }
+    calendar.viewYear = nextYear;
+    calendar.viewMonth = nextMonth;
+    if (syncFocus) {
+      calendar.focusedDate = syncFocusedDateForNavigation(
+        calendar.focusedDate,
+        prevYear,
+        prevMonth,
+        nextYear,
+        nextMonth,
+      );
+    }
+    calendar.today = getLocalToday();
     calendar.hoveredDay = null;
     stopGlitter(calendar);
-    state.viewYear = next.year;
-    state.viewMonth = next.month;
+    state.viewYear = nextYear;
+    state.viewMonth = nextMonth;
     requestRedraw();
+  };
+
+  const navigateMonth = (delta: number, syncFocus = false): void => {
+    const next = stepMonth(calendar.viewYear, calendar.viewMonth, delta);
+    applyCalendarView(next.year, next.month, syncFocus);
+  };
+
+  const navigateYear = (delta: number, syncFocus = false): void => {
+    const next = stepYear(calendar.viewYear, calendar.viewMonth, delta);
+    applyCalendarView(next.year, next.month, syncFocus);
   };
 
   const jumpToToday = (): void => {
@@ -452,12 +483,33 @@ export function mountPopup(
     if (e.key === "Escape") {
       e.preventDefault();
       void closeWindowCleanly();
-    } else if (e.key === "ArrowLeft") {
+      return;
+    }
+
+    if (e.altKey || e.ctrlKey || e.metaKey) {
+      return;
+    }
+
+    if (e.key === " " || e.code === "Space" || e.key === "Home") {
       e.preventDefault();
-      navigateMonth(-1);
+      if (!e.repeat) {
+        jumpToToday();
+      }
+      return;
+    }
+
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      navigateMonth(-1, true);
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
-      navigateMonth(1);
+      navigateMonth(1, true);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      navigateYear(1, true);
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      navigateYear(-1, true);
     }
   };
 

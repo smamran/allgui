@@ -23,5 +23,7 @@ build.bat
 hs_err_pid*.log
 core
 
-# Generated launcher shortcuts
+# Generated launcher shortcuts, build report, & portable release bundle
 *.lnk
+build.html
+allgui-release/

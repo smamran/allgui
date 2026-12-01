@@ -2,7 +2,11 @@
 name = "allgui-launcher"
 version = "1.0.0"
 edition = "2021"
-description = "Unified pure-Rust desktop launcher for all 13 allgui implementations"
+description = "Unified pure-Rust desktop launcher (allgui.exe) for allgui implementations"
+
+[[bin]]
+name = "allgui"
+path = "src/main.rs"
 
 [dependencies]
 eframe = "0.31"

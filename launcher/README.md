@@ -1,6 +1,6 @@
-# allgui Launcher (`allgui-launcher`)
+# allgui Launcher (`allgui.exe`)
 
-A lightweight, pure-Rust desktop launcher (`eframe`/`egui` + `windows-sys`) for building, launching, benchmarking, and visually comparing all **13** `allgui` desktop GUI implementations side by side.
+A lightweight, pure-Rust desktop launcher (`eframe`/`egui` + `windows-sys`) for building, launching, benchmarking, and visually comparing `allgui` desktop GUI implementations side by side.
 
 ![allgui Launcher](assets/allgui.png)
 
@@ -22,7 +22,8 @@ A lightweight, pure-Rust desktop launcher (`eframe`/`egui` + `windows-sys`) for 
 | Shortcut | Action |
 | :--- | :--- |
 | `Up` / `Down` | Move selection up or down in the visible GUI list |
-| `R` | Run (launch) the selected GUI app (builds first if missing) |
+| `R` / `Enter` | Run (or Build & Run) the selected GUI app (also via double-click on a row) |
+| `B` | Build or Rebuild the selected GUI app |
 | `Ctrl + F` | Focus the filter search box |
 | `Esc` | Clear or unfocus the search box, or close the shortcuts popup |
 | `?` / `F1` | Open or close the **Keyboard Shortcuts** help popup window (also via the header `?` button) |
@@ -72,7 +73,7 @@ From the repository root or `launcher/`:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\launcher\scripts\build-release.ps1
 ```
 
-This compiles `launcher/target/release/allgui-launcher.exe` (~5.3 MB standalone binary) and creates `..\allgui Launcher.lnk` in the repository root with `WorkingDirectory` pointing to the repository root.
+This compiles `launcher/target/release/allgui.exe` (~5 MB standalone binary) and creates `..\allgui Launcher.lnk` in the repository root with `WorkingDirectory` pointing to the repository root.
 
 ### Manual Cargo Commands
 
@@ -100,5 +101,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\launcher\scripts\generate_
 
 ### CLI Verification Modes
 
-- `.\target\release\allgui-launcher.exe --verify`: Prints detected repo root, manifest source, and status/binary size for all 13 projects.
-- `.\target\release\allgui-launcher.exe --verify-run`: Launches sample stacks (`cgui`, `gogui`, `pygui`), verifies RAM/window detection and `Tile Windows`, then runs `Stop All` and asserts `0` running tasks remain.
+- `.\target\release\allgui.exe --verify`: Prints detected repo/portable root, manifest source, and status/binary size for all manifest apps.
+- `.\target\release\allgui.exe --verify-run`: Launches up to 3 sample stacks, verifies RAM/window detection and `Tile Windows`, then runs `Stop All` and asserts `0` running tasks remain.
+- `.\target\release\allgui.exe --benchmark`: Measures Run 1 and Run 2 startup latency and RAM across all manifest apps.

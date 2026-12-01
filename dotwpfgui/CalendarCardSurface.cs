@@ -333,10 +333,44 @@ public sealed class CalendarCardSurface : FrameworkElement
 
     public void NavigateMonth(int deltaMonths)
     {
-        var current = new DateTime(_displayedYear, _displayedMonth, 1);
-        var next = current.AddMonths(deltaMonths);
-        _displayedYear = next.Year;
-        _displayedMonth = next.Month;
+        long totalMonths = ((long)_displayedYear * 12 + (_displayedMonth - 1)) + deltaMonths;
+        const long minMonths = 1L * 12;
+        const long maxMonths = 9999L * 12 + 11;
+        totalMonths = Math.Clamp(totalMonths, minMonths, maxMonths);
+
+        int targetYear = (int)(totalMonths / 12);
+        int targetMonth = (int)(totalMonths % 12) + 1;
+        NavigateToMonthYear(targetYear, targetMonth);
+    }
+
+    public void NavigateYear(int deltaYears)
+    {
+        int targetYear = Math.Clamp(_displayedYear + deltaYears, 1, 9999);
+        NavigateToMonthYear(targetYear, _displayedMonth);
+    }
+
+    private void NavigateToMonthYear(int targetYear, int targetMonth)
+    {
+        if (targetYear < 1 || targetYear > 9999 || targetMonth < 1 || targetMonth > 12)
+        {
+            return;
+        }
+
+        if (targetYear == _displayedYear && targetMonth == _displayedMonth)
+        {
+            return;
+        }
+
+        if (_selectedDate.HasValue
+            && _selectedDate.Value.Year == _displayedYear
+            && _selectedDate.Value.Month == _displayedMonth)
+        {
+            int clampedDay = Math.Min(_selectedDate.Value.Day, DateTime.DaysInMonth(targetYear, targetMonth));
+            _selectedDate = new DateTime(targetYear, targetMonth, clampedDay);
+        }
+
+        _displayedYear = targetYear;
+        _displayedMonth = targetMonth;
 
         DateTime today = DateTime.Today;
         if (_displayedYear != today.Year || _displayedMonth != today.Month)

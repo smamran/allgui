@@ -60,6 +60,7 @@ CalendarGridWidget::CalendarGridWidget(QWidget* parent)
     : QWidget(parent) {
     setAttribute(Qt::WA_TranslucentBackground);
     setMouseTracking(true);
+    setFocusPolicy(Qt::NoFocus);
 
     const QDate today = QDate::currentDate();
     m_year = today.year();
@@ -71,22 +72,37 @@ CalendarGridWidget::CalendarGridWidget(QWidget* parent)
     connect(&m_glitterTimer, &QTimer::timeout, this, &CalendarGridWidget::onGlitterTick);
 }
 
-void CalendarGridWidget::setMonthYear(int year, int month) {
-    if (month < 1) {
-        year -= 1;
-        month = 12;
-    } else if (month > 12) {
-        year += 1;
-        month = 1;
+void CalendarGridWidget::setMonthYearInternal(int year, int month, bool syncSelection) {
+    if (month < 1 || month > 12) {
+        const int totalMonths = year * 12 + (month - 1);
+        year = (totalMonths >= 0) ? (totalMonths / 12) : ((totalMonths - 11) / 12);
+        month = ((totalMonths % 12) + 12) % 12 + 1;
+    }
+
+    if (year < 1 || year > 9999) {
+        return;
     }
 
     if (m_year == year && m_month == month) {
         return;
     }
 
+    const int prevYear = m_year;
+    const int prevMonth = m_month;
+
     m_year = year;
     m_month = month;
     m_hoveredDay = 0;
+
+    if (syncSelection
+        && m_selectedDate.isValid()
+        && m_selectedDate.year() == prevYear
+        && m_selectedDate.month() == prevMonth) {
+        const int maxDay = QDate(m_year, m_month, 1).daysInMonth();
+        const int clampedDay = qMin(m_selectedDate.day(), maxDay);
+        m_selectedDate = QDate(m_year, m_month, clampedDay);
+        emit dateSelected(m_selectedDate);
+    }
 
     if (m_glitterActive) {
         m_glitterTimer.stop();
@@ -99,12 +115,24 @@ void CalendarGridWidget::setMonthYear(int year, int month) {
     update();
 }
 
+void CalendarGridWidget::setMonthYear(int year, int month) {
+    setMonthYearInternal(year, month, false);
+}
+
 void CalendarGridWidget::previousMonth() {
     setMonthYear(m_year, m_month - 1);
 }
 
 void CalendarGridWidget::nextMonth() {
     setMonthYear(m_year, m_month + 1);
+}
+
+void CalendarGridWidget::navigateMonth(int deltaMonths) {
+    setMonthYearInternal(m_year, m_month + deltaMonths, true);
+}
+
+void CalendarGridWidget::navigateYear(int deltaYears) {
+    setMonthYearInternal(m_year + deltaYears, m_month, true);
 }
 
 void CalendarGridWidget::jumpToToday() {

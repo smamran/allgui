@@ -189,26 +189,82 @@ func (c *Calendar) HeaderLabels() (month, year string) {
 	return strings.ToUpper(c.viewMonth.String()), fmt.Sprintf("%04d", c.viewYear)
 }
 
+// SelectedDate returns the currently selected/focused date, if any.
+func (c *Calendar) SelectedDate() (year int, month time.Month, day int, ok bool) {
+	if c.selectedDay <= 0 {
+		return 0, 0, 0, false
+	}
+	return c.selectedYear, c.selectedMonth, c.selectedDay, true
+}
+
+func (c *Calendar) syncSelectionAfterViewChange(oldYear int, oldMonth time.Month) {
+	if c.selectedDay > 0 && c.selectedYear == oldYear && c.selectedMonth == oldMonth {
+		maxDay := DaysInMonth(c.viewYear, c.viewMonth)
+		if c.selectedDay > maxDay {
+			c.selectedDay = maxDay
+		}
+		c.selectedYear = c.viewYear
+		c.selectedMonth = c.viewMonth
+		now := c.nowFunc().Local()
+		c.todayFocused = c.selectedYear == now.Year() && c.selectedMonth == now.Month() && c.selectedDay == now.Day()
+	}
+	c.glitterActive = false
+	c.glitterProgress = 0
+	c.hoveredDay = 0
+}
+
 // PrevMonth navigates to the previous month, wrapping from January to December of the previous year.
 func (c *Calendar) PrevMonth() {
+	oldYear, oldMonth := c.viewYear, c.viewMonth
 	if c.viewMonth == time.January {
-		c.viewMonth = time.December
-		c.viewYear--
+		if c.viewYear > 1 {
+			c.viewMonth = time.December
+			c.viewYear--
+		}
 	} else {
 		c.viewMonth--
 	}
-	c.hoveredDay = 0
+	c.syncSelectionAfterViewChange(oldYear, oldMonth)
 }
 
 // NextMonth navigates to the next month, wrapping from December to January of the next year.
 func (c *Calendar) NextMonth() {
+	oldYear, oldMonth := c.viewYear, c.viewMonth
 	if c.viewMonth == time.December {
-		c.viewMonth = time.January
-		c.viewYear++
+		if c.viewYear < 9999 {
+			c.viewMonth = time.January
+			c.viewYear++
+		}
 	} else {
 		c.viewMonth++
 	}
-	c.hoveredDay = 0
+	c.syncSelectionAfterViewChange(oldYear, oldMonth)
+}
+
+// PrevYear navigates backward by one year while keeping the displayed month unchanged.
+func (c *Calendar) PrevYear() {
+	c.StepYear(-1)
+}
+
+// NextYear navigates forward by one year while keeping the displayed month unchanged.
+func (c *Calendar) NextYear() {
+	c.StepYear(1)
+}
+
+// StepYear shifts the displayed year by delta while keeping the displayed month unchanged.
+func (c *Calendar) StepYear(delta int) {
+	if delta == 0 {
+		return
+	}
+	oldYear, oldMonth := c.viewYear, c.viewMonth
+	newYear := c.viewYear + delta
+	if newYear < 1 {
+		newYear = 1
+	} else if newYear > 9999 {
+		newYear = 9999
+	}
+	c.viewYear = newYear
+	c.syncSelectionAfterViewChange(oldYear, oldMonth)
 }
 
 // TriggerToday jumps back to the system's local month/year, focuses today's cell, and starts the glitter burst.

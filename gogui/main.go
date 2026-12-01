@@ -20,6 +20,8 @@ func main() {
 		HeaderLabels: cal.HeaderLabels,
 		OnPrevMonth:  cal.PrevMonth,
 		OnNextMonth:  cal.NextMonth,
+		OnPrevYear:   cal.PrevYear,
+		OnNextYear:   cal.NextYear,
 		OnPillClick:  cal.TriggerToday,
 		OnUpdate:     cal.Update,
 		Hooks:        cal.Hooks(),

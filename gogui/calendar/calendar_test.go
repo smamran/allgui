@@ -38,6 +38,50 @@ func TestMonthNavigationWrapping(t *testing.T) {
 	}
 }
 
+func TestYearNavigationPreservesMonthAndClampsSelectedDay(t *testing.T) {
+	// Start on Jan 31, 2024 (leap year).
+	fixedNow := time.Date(2024, time.January, 31, 10, 0, 0, 0, time.Local)
+	cal, err := NewWithClock(func() time.Time { return fixedNow })
+	if err != nil {
+		t.Fatalf("NewWithClock failed: %v", err)
+	}
+	defer cal.Close()
+
+	// Select Today (2024-01-31).
+	cal.TriggerToday()
+	sy, sm, sd, ok := cal.SelectedDate()
+	if !ok || sy != 2024 || sm != time.January || sd != 31 {
+		t.Fatalf("expected 2024-01-31 selected, got %d-%v-%d (ok=%v)", sy, sm, sd, ok)
+	}
+
+	// NextMonth -> Feb 2024 (leap year) clamps 31 -> 29.
+	cal.NextMonth()
+	sy, sm, sd, ok = cal.SelectedDate()
+	if !ok || sy != 2024 || sm != time.February || sd != 29 {
+		t.Fatalf("expected 2024-02-29 after Jan 31 -> NextMonth, got %d-%v-%d", sy, sm, sd)
+	}
+
+	// NextYear -> Feb 2025 (non-leap year) preserves February and clamps 29 -> 28.
+	cal.NextYear()
+	if vy, vm := cal.ViewYearMonth(); vy != 2025 || vm != time.February {
+		t.Fatalf("expected view 2025-February, got %d-%v", vy, vm)
+	}
+	sy, sm, sd, ok = cal.SelectedDate()
+	if !ok || sy != 2025 || sm != time.February || sd != 28 {
+		t.Fatalf("expected 2025-02-28 after Feb 29 -> NextYear, got %d-%v-%d", sy, sm, sd)
+	}
+
+	// PrevYear -> Feb 2024 preserves February and keeps 28.
+	cal.PrevYear()
+	if vy, vm := cal.ViewYearMonth(); vy != 2024 || vm != time.February {
+		t.Fatalf("expected view 2024-February, got %d-%v", vy, vm)
+	}
+	sy, sm, sd, ok = cal.SelectedDate()
+	if !ok || sy != 2024 || sm != time.February || sd != 28 {
+		t.Fatalf("expected 2024-02-28 after PrevYear, got %d-%v-%d", sy, sm, sd)
+	}
+}
+
 func TestGridAlignmentAndBounds(t *testing.T) {
 	if DaysInMonth(2024, time.February) != 29 {
 		t.Fatalf("expected Feb 2024 to have 29 days")

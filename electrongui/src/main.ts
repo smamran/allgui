@@ -50,6 +50,7 @@ function createPopupWindow(): BrowserWindow {
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) {
       win.show();
+      win.focus();
     }
   });
 

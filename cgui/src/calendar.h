@@ -16,6 +16,9 @@ void CguiCalendar_JumpToToday(CguiState *state);
 /* Steps the displayed month by delta (-1 or +1), wrapping across year boundaries. */
 void CguiCalendar_StepMonth(CguiState *state, int delta);
 
+/* Steps the displayed year by delta (-1 or +1), preserving the displayed month. */
+void CguiCalendar_StepYear(CguiState *state, int delta);
+
 /* Returns number of days (28..31) in the given Gregorian year and 1-based month. */
 int CguiCalendar_DaysInMonth(int year, int month);
 

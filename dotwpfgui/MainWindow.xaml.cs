@@ -67,16 +67,56 @@ public partial class MainWindow : Window
     {
         base.OnContentRendered(e);
         Mouse.Synchronize();
+        Focus();
+        Keyboard.Focus(this);
     }
 
-    protected override void OnKeyDown(KeyEventArgs e)
+    protected override void OnActivated(EventArgs e)
     {
-        base.OnKeyDown(e);
-        if (e.Key == Key.Escape)
+        base.OnActivated(e);
+        Keyboard.Focus(this);
+    }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        switch (e.Key)
         {
-            e.Handled = true;
-            Close();
+            case Key.Escape:
+                e.Handled = true;
+                Close();
+                return;
+
+            case Key.Left:
+                e.Handled = true;
+                CardSurface.NavigateMonth(-1);
+                return;
+
+            case Key.Right:
+                e.Handled = true;
+                CardSurface.NavigateMonth(1);
+                return;
+
+            case Key.Up:
+                e.Handled = true;
+                CardSurface.NavigateYear(1);
+                return;
+
+            case Key.Down:
+                e.Handled = true;
+                CardSurface.NavigateYear(-1);
+                return;
+
+            case Key.Space:
+            case Key.Home:
+                e.Handled = true;
+                if (!e.IsRepeat)
+                {
+                    OnActionButtonClick();
+                }
+                return;
         }
+
+        base.OnPreviewKeyDown(e);
     }
 
     protected override void OnClosed(EventArgs e)

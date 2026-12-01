@@ -15,6 +15,8 @@ internal static partial class NativeMethods
     internal const int WS_EX_LAYERED = 0x00080000;
     internal const int WS_EX_APPWINDOW = 0x00040000;
 
+    internal const int WM_KEYDOWN = 0x0100;
+    internal const int WM_SYSKEYDOWN = 0x0104;
     internal const int WM_MOUSEMOVE = 0x0200;
     internal const int WM_LBUTTONDOWN = 0x0201;
     internal const int WM_LBUTTONUP = 0x0202;

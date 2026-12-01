@@ -153,6 +153,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnRootLoaded(object sender, RoutedEventArgs e)
+    {
+        RootGrid.Focus(FocusState.Programmatic);
+    }
+
     private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
     {
         if (args.WindowActivationState != WindowActivationState.Deactivated)
@@ -986,12 +991,43 @@ public sealed partial class MainWindow : Window
         ActionButtonClicked?.Invoke(this, EventArgs.Empty);
     }
 
-    private void OnRootKeyDown(object sender, KeyRoutedEventArgs e)
+    private void OnRootPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.Escape)
+        switch (e.Key)
         {
-            e.Handled = true;
-            Close();
+            case VirtualKey.Escape:
+                e.Handled = true;
+                Close();
+                break;
+
+            case VirtualKey.Left:
+                e.Handled = true;
+                _calendarView.NavigateMonth(-1);
+                break;
+
+            case VirtualKey.Right:
+                e.Handled = true;
+                _calendarView.NavigateMonth(1);
+                break;
+
+            case VirtualKey.Up:
+                e.Handled = true;
+                _calendarView.NavigateYear(1);
+                break;
+
+            case VirtualKey.Down:
+                e.Handled = true;
+                _calendarView.NavigateYear(-1);
+                break;
+
+            case VirtualKey.Space:
+            case VirtualKey.Home:
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown)
+                {
+                    ActionButtonClicked?.Invoke(this, EventArgs.Empty);
+                }
+                break;
         }
     }
 

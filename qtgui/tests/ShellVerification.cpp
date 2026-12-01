@@ -10,7 +10,9 @@
 #include <QEventLoop>
 #include <QIcon>
 #include <QImage>
+#include <QKeyEvent>
 #include <QLayout>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
 #include <QTimer>
@@ -196,6 +198,105 @@ int main(int argc, char* argv[]) {
     QApplication::processEvents();
     ok &= check(grid->isGlitterActive() && grid->glitterAlpha() > 0.0,
                 "Clicking Today again retriggers glitter burst");
+
+    // 6b. Keyboard navigation: immediate focus, Left/Right/Up/Down, day clamping, Space/Home + auto-repeat
+    ok &= check(window.focusPolicy() == Qt::StrongFocus && window.hasFocus(),
+                "Frameless popup window has keyboard focus immediately after show()");
+
+    auto sendKey = [&](Qt::Key key, bool autoRepeat = false) {
+        QWidget* target = QApplication::focusWidget() ? QApplication::focusWidget() : &window;
+        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, QString(), autoRepeat);
+        QApplication::sendEvent(target, &press);
+        QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, QString(), autoRepeat);
+        QApplication::sendEvent(target, &release);
+        QApplication::processEvents();
+    };
+
+    auto clickDayCell = [&](int day) {
+        const QPointF center = grid->cellRectForDay(day).center();
+        QMouseEvent press(QEvent::MouseButtonPress, center, grid->mapToGlobal(center),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(grid, &press);
+        QApplication::processEvents();
+    };
+
+    // Month wrapping via Left / Right
+    grid->setMonthYear(2026, 1);
+    QApplication::processEvents();
+    sendKey(Qt::Key_Left);
+    ok &= check(grid->year() == 2025 && grid->month() == 12
+                && hdr->displayedYear() == 2025 && hdr->displayedMonth() == 12,
+                "Left arrow wraps Jan 2026 -> Dec 2025");
+    sendKey(Qt::Key_Right);
+    ok &= check(grid->year() == 2026 && grid->month() == 1
+                && hdr->displayedYear() == 2026 && hdr->displayedMonth() == 1,
+                "Right arrow wraps Dec 2025 -> Jan 2026");
+
+    // Preserve month on Up / Down year change
+    grid->setMonthYear(2026, 7);
+    QApplication::processEvents();
+    sendKey(Qt::Key_Up);
+    ok &= check(grid->year() == 2027 && grid->month() == 7
+                && hdr->displayedYear() == 2027 && hdr->displayedMonth() == 7,
+                "Up arrow moves July 2026 -> July 2027 preserving month");
+    sendKey(Qt::Key_Down);
+    ok &= check(grid->year() == 2026 && grid->month() == 7
+                && hdr->displayedYear() == 2026 && hdr->displayedMonth() == 7,
+                "Down arrow moves July 2027 -> July 2026 preserving month");
+
+    // Day clamping: Jan 31 -> Right -> Feb 28 (non-leap)
+    grid->setMonthYear(2026, 1);
+    QApplication::processEvents();
+    clickDayCell(31);
+    ok &= check(grid->selectedDate() == QDate(2026, 1, 31),
+                "Clicking day 31 in Jan 2026 selects 2026-01-31");
+    sendKey(Qt::Key_Right);
+    ok &= check(grid->year() == 2026 && grid->month() == 2
+                && grid->selectedDate() == QDate(2026, 2, 28),
+                "Right arrow clamps Jan 31 2026 -> Feb 28 2026");
+
+    // Day clamping: Feb 29 (leap) -> Up -> Feb 28 (non-leap)
+    grid->setMonthYear(2024, 2);
+    QApplication::processEvents();
+    clickDayCell(29);
+    ok &= check(grid->selectedDate() == QDate(2024, 2, 29),
+                "Clicking day 29 in Feb 2024 selects 2024-02-29");
+    sendKey(Qt::Key_Up);
+    ok &= check(grid->year() == 2025 && grid->month() == 2
+                && grid->selectedDate() == QDate(2025, 2, 28),
+                "Up arrow clamps Feb 29 2024 -> Feb 28 2025");
+
+    // Space & Home jump to Today + glitter, ignoring auto-repeat
+    int actionSignalCount = 0;
+    QObject::connect(&window, &CalendarShellWindow::actionClicked, [&]() {
+        ++actionSignalCount;
+    });
+
+    sendKey(Qt::Key_Space);
+    ok &= check(grid->year() == today.year() && grid->month() == today.month()
+                && grid->selectedDate() == today
+                && grid->isGlitterActive() && grid->glitterAlpha() > 0.0
+                && actionSignalCount == 1,
+                "Space jumps to today, selects today, triggers glitter, and emits actionClicked");
+
+    // Auto-repeat Space should be ignored
+    sendKey(Qt::Key_Space, true);
+    ok &= check(actionSignalCount == 1,
+                "Auto-repeat Space is ignored");
+
+    // Move away and test Home + auto-repeat Home
+    sendKey(Qt::Key_Left);
+    ok &= check(!grid->isGlitterActive(),
+                "Arrow navigation stops active glitter when leaving month");
+    sendKey(Qt::Key_Home);
+    ok &= check(grid->year() == today.year() && grid->month() == today.month()
+                && grid->selectedDate() == today
+                && grid->isGlitterActive() && grid->glitterAlpha() > 0.0
+                && actionSignalCount == 2,
+                "Home aliases Today + glitter");
+    sendKey(Qt::Key_Home, true);
+    ok &= check(actionSignalCount == 2,
+                "Auto-repeat Home is ignored");
 
     // 7. Render steady-state offscreen pixels for transparency & palette checks
     pumpEventsForMs(1900);

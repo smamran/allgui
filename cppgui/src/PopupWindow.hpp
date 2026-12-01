@@ -81,7 +81,7 @@ protected:
     virtual bool OnTimerTick(UINT_PTR timerId);
 
     /// Optional hook for key presses; return true if handled.
-    virtual bool OnKeyDown(WPARAM virtualKey);
+    virtual bool OnKeyDown(WPARAM virtualKey, LPARAM lParam);
 
 private:
     enum class HitZone {

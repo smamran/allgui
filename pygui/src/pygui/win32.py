@@ -70,6 +70,12 @@ ICON_SMALL = 0
 ICON_BIG = 1
 
 VK_ESCAPE = 0x1B
+VK_SPACE = 0x20
+VK_HOME = 0x24
+VK_LEFT = 0x25
+VK_UP = 0x26
+VK_RIGHT = 0x27
+VK_DOWN = 0x28
 TME_LEAVE = 0x00000002
 HTCLIENT = 1
 
@@ -283,6 +289,9 @@ user32.ShowWindow.restype = wintypes.BOOL
 
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.SetForegroundWindow.restype = wintypes.BOOL
+
+user32.SetFocus.argtypes = [wintypes.HWND]
+user32.SetFocus.restype = wintypes.HWND
 
 user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, WPARAM, LPARAM]
 user32.DefWindowProcW.restype = LRESULT

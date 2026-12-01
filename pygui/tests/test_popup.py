@@ -48,7 +48,13 @@ from pygui import (  # noqa: E402
     year_label_rect,
 )
 from pygui.win32 import (  # noqa: E402
+    VK_DOWN,
     VK_ESCAPE,
+    VK_HOME,
+    VK_LEFT,
+    VK_RIGHT,
+    VK_SPACE,
+    VK_UP,
     WM_DPICHANGED,
     WM_KEYDOWN,
     WM_LBUTTONDOWN,
@@ -509,6 +515,78 @@ class WindowInteractionTests(unittest.TestCase):
             self.assertTrue(win.state.glitter_active)
             self.assertTrue(win._glitter_timer_active)
             self.assertGreater(win._glitter_burst_id, first_burst_id)
+        finally:
+            win.close()
+
+    def test_keyboard_space_home_and_arrow_navigation(self) -> None:
+        today_value = datetime.date(2024, 1, 31)
+        pill_clicks = 0
+
+        def on_pill(_win: LayeredPopupWindow) -> None:
+            nonlocal pill_clicks
+            pill_clicks += 1
+
+        win = LayeredPopupWindow(
+            on_pill_click=on_pill,
+            quit_on_destroy=False,
+            today_provider=lambda: today_value,
+        )
+        win.create(x=100, y=100, show=False)
+        try:
+            hwnd = win.hwnd
+            self.assertEqual((win.state.display_year, win.state.display_month), (2024, 1))
+            self.assertEqual(win.state.selected_date, datetime.date(2024, 1, 31))
+
+            # ArrowRight: Jan 31, 2024 -> Feb 29, 2024 (leap year clamp)
+            user32.SendMessageW(hwnd, WM_KEYDOWN, VK_RIGHT, 0)
+            self.assertEqual((win.state.display_year, win.state.display_month), (2024, 2))
+            self.assertEqual(win.state.selected_date, datetime.date(2024, 2, 29))
+
+            # ArrowUp: Feb 29, 2024 -> Feb 28, 2025 (preserves month & clamps to 28)
+            user32.SendMessageW(hwnd, WM_KEYDOWN, VK_UP, 0)
+            self.assertEqual((win.state.display_year, win.state.display_month), (2025, 2))
+            self.assertEqual(win.state.selected_date, datetime.date(2025, 2, 28))
+
+            # ArrowDown: Feb 2025 -> Feb 2024 (preserves month)
+            user32.SendMessageW(hwnd, WM_KEYDOWN, VK_DOWN, 0)
+            self.assertEqual((win.state.display_year, win.state.display_month), (2024, 2))
+            self.assertEqual(win.state.selected_date, datetime.date(2024, 2, 28))
+
+            # ArrowLeft twice: Feb 2024 -> Jan 2024 -> Dec 2023 (year wrap)
+            user32.SendMessageW(hwnd, WM_KEYDOWN, VK_LEFT, 0)
+            user32.SendMessageW(hwnd, WM_KEYDOWN, VK_LEFT, 0)
+            self.assertEqual((win.state.display_year, win.state.display_month), (2023, 12))
+            self.assertEqual(win.state.selected_date, datetime.date(2023, 12, 28))
+
+            # Space: refreshes today, jumps to today's month/year, focuses today, triggers glitter
+            today_value = datetime.date(2026, 7, 15)
+            user32.SendMessageW(hwnd, WM_KEYDOWN, VK_SPACE, 0)
+            self.assertEqual((win.state.display_year, win.state.display_month), (2026, 7))
+            self.assertEqual(win.state.selected_date, datetime.date(2026, 7, 15))
+            self.assertTrue(win.state.glitter_active)
+            self.assertEqual(pill_clicks, 1)
+            burst_id = win._glitter_burst_id
+
+            # Repeat Space (bit 30 set in lParam) must NOT restart glitter or fire on_pill_click
+            user32.SendMessageW(hwnd, WM_KEYDOWN, VK_SPACE, 1 << 30)
+            self.assertEqual(win._glitter_burst_id, burst_id)
+            self.assertEqual(pill_clicks, 1)
+
+            # ArrowUp from July 2026 -> July 2027, then Home -> back to Today + glitter
+            user32.SendMessageW(hwnd, WM_KEYDOWN, VK_UP, 0)
+            self.assertEqual((win.state.display_year, win.state.display_month), (2027, 7))
+            self.assertFalse(win.state.glitter_active)
+
+            user32.SendMessageW(hwnd, WM_KEYDOWN, VK_HOME, 1 << 30)  # repeat ignored
+            self.assertEqual((win.state.display_year, win.state.display_month), (2027, 7))
+            self.assertEqual(pill_clicks, 1)
+
+            user32.SendMessageW(hwnd, WM_KEYDOWN, VK_HOME, 0)
+            self.assertEqual((win.state.display_year, win.state.display_month), (2026, 7))
+            self.assertEqual(win.state.selected_date, datetime.date(2026, 7, 15))
+            self.assertTrue(win.state.glitter_active)
+            self.assertEqual(pill_clicks, 2)
+            self.assertGreater(win._glitter_burst_id, burst_id)
         finally:
             win.close()
 

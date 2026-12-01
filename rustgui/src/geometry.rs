@@ -1,6 +1,6 @@
 //! Exact layout geometry, hit-testing functions, and interactive UI state.
 
-use crate::calendar::{build_month_grid, next_month, prev_month, LocalDate};
+use crate::calendar::{build_month_grid, days_in_month, next_month, prev_month, step_year, LocalDate};
 
 /// Transparent outer padding around the inner card.
 pub const PAD_LEFT: f32 = 36.0;
@@ -280,24 +280,42 @@ impl UiState {
         grid[row * CALENDAR_COLS + col]
     }
 
-    /// Navigates to the previous month (wrapping across years) and clears any active glitter.
-    pub fn navigate_prev_month(&mut self) {
-        let (y, m) = prev_month(self.displayed_year, self.displayed_month);
-        self.displayed_year = y;
-        self.displayed_month = m;
+    fn apply_view_change(&mut self, new_year: i32, new_month: u32) {
+        let old_year = self.displayed_year;
+        let old_month = self.displayed_month;
+        self.displayed_year = new_year;
+        self.displayed_month = new_month;
+        if let Some(sel) = self.selected_date {
+            if sel.year == old_year && sel.month == old_month {
+                let max_day = days_in_month(new_year, new_month);
+                self.selected_date = Some(LocalDate::new(
+                    new_year,
+                    new_month,
+                    sel.day.min(max_day),
+                ));
+            }
+        }
         self.glitter_active = false;
         self.glitter_elapsed = 0.0;
         self.hovered_day = self.cursor_pos.and_then(|p| self.day_at_point(p));
     }
 
+    /// Navigates to the previous month (wrapping across years) and clears any active glitter.
+    pub fn navigate_prev_month(&mut self) {
+        let (y, m) = prev_month(self.displayed_year, self.displayed_month);
+        self.apply_view_change(y, m);
+    }
+
     /// Navigates to the next month (wrapping across years) and clears any active glitter.
     pub fn navigate_next_month(&mut self) {
         let (y, m) = next_month(self.displayed_year, self.displayed_month);
-        self.displayed_year = y;
-        self.displayed_month = m;
-        self.glitter_active = false;
-        self.glitter_elapsed = 0.0;
-        self.hovered_day = self.cursor_pos.and_then(|p| self.day_at_point(p));
+        self.apply_view_change(y, m);
+    }
+
+    /// Navigates forward (`+1`) or backward (`-1`) by one year while preserving the displayed month.
+    pub fn navigate_year(&mut self, delta: i32) {
+        let (y, m) = step_year(self.displayed_year, self.displayed_month, delta);
+        self.apply_view_change(y, m);
     }
 
     /// Jumps back to the system's current local month/year, focuses today's cell,
@@ -613,5 +631,26 @@ mod tests {
             state.day_at_point(Point::new(empty_cell.center_x(), empty_cell.center_y())),
             None
         );
+    }
+
+    #[test]
+    fn verify_year_navigation_and_day_clamping() {
+        let mut state = UiState::with_today(LocalDate::new(2024, 1, 31));
+        assert_eq!(state.selected_date, Some(LocalDate::new(2024, 1, 31)));
+
+        // Jan 31, 2024 -> Feb 29, 2024 (leap year clamp)
+        state.navigate_next_month();
+        assert_eq!((state.displayed_year, state.displayed_month), (2024, 2));
+        assert_eq!(state.selected_date, Some(LocalDate::new(2024, 2, 29)));
+
+        // Feb 29, 2024 -> Up -> Feb 28, 2025 (preserves month, clamps to 28)
+        state.navigate_year(1);
+        assert_eq!((state.displayed_year, state.displayed_month), (2025, 2));
+        assert_eq!(state.selected_date, Some(LocalDate::new(2025, 2, 28)));
+
+        // Feb 2025 -> Down -> Feb 2024 (preserves month)
+        state.navigate_year(-1);
+        assert_eq!((state.displayed_year, state.displayed_month), (2024, 2));
+        assert_eq!(state.selected_date, Some(LocalDate::new(2024, 2, 28)));
     }
 }

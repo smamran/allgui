@@ -23,6 +23,8 @@ public:
     void setMonthYear(int year, int month);
     void previousMonth();
     void nextMonth();
+    void navigateMonth(int deltaMonths);
+    void navigateYear(int deltaYears);
 
     /**
      * @brief Jumps to the system's current local month/year, focuses today's date,
@@ -77,6 +79,7 @@ private:
 
     int dayAtPosition(const QPointF& pos) const;
     int firstWeekdayOffset() const;
+    void setMonthYearInternal(int year, int month, bool syncSelection);
     void startGlitterBurst();
     void paintWeekdayHeaders(QPainter& painter) const;
     void paintDaysGrid(QPainter& painter) const;

@@ -86,7 +86,6 @@ pub struct AppRuntime {
     pub startup_latency_ms: Option<u128>,
     pub window_count: usize,
     pub logs: VecDeque<LogLine>,
-    pub pending_unbuilt_prompt: bool,
     active: Option<ActiveJob>,
 }
 
@@ -102,7 +101,6 @@ impl AppRuntime {
             startup_latency_ms: None,
             window_count: 0,
             logs: VecDeque::with_capacity(256),
-            pending_unbuilt_prompt: false,
             active: None,
         }
     }
@@ -257,7 +255,17 @@ impl LauncherManager {
             }
         }
 
-        if self.last_poll.elapsed() >= Duration::from_millis(300) {
+        let any_starting = self.apps.iter().any(|a| {
+            a.active
+                .as_ref()
+                .is_some_and(|job| !job.is_build && a.startup_latency_ms.is_none())
+        });
+        let poll_interval = if any_starting {
+            Duration::from_millis(25)
+        } else {
+            Duration::from_millis(300)
+        };
+        if self.last_poll.elapsed() >= poll_interval {
             self.last_poll = Instant::now();
             self.poll_metrics_and_windows();
             changed = true;
@@ -314,7 +322,6 @@ impl LauncherManager {
         let env = self.apps[idx].spec.env.clone();
         let app_id_owned = app_id.to_string();
 
-        self.apps[idx].pending_unbuilt_prompt = false;
         self.apps[idx].run_state = RunState::Building;
         self.apps[idx].push_log(LogStream::System, format!("$ {build_cmd}"));
 
@@ -399,7 +406,6 @@ impl LauncherManager {
             if auto_build_if_missing {
                 self.build_app(app_id, true);
             } else {
-                self.apps[idx].pending_unbuilt_prompt = true;
                 self.status_banner = Some(format!(
                     "{} is not built yet. Click 'Build & Run' to build and launch.",
                     self.apps[idx].spec.name
@@ -426,7 +432,6 @@ impl LauncherManager {
             }
         };
 
-        self.apps[idx].pending_unbuilt_prompt = false;
         self.apps[idx].startup_latency_ms = None;
         self.apps[idx].ram_bytes = 0;
         self.apps[idx].window_count = 0;

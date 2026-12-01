@@ -9,7 +9,7 @@ use eframe::egui::{
     ScrollArea, Sense, Stroke, StrokeKind, Vec2,
 };
 
-use crate::manager::{LauncherManager, LogStream, RunState};
+use crate::manager::{AppRuntime, LauncherManager, LogStream, RunState};
 use crate::manifest::{format_bytes, AppSpec, BuildStatus};
 use crate::win32;
 
@@ -315,18 +315,25 @@ impl LauncherApp {
                             self.manager.status_banner = Some("Refreshed binary statuses.".to_string());
                         }
 
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new("Rebuild All"))
-                                    .corner_radius(CornerRadius::same(6)),
-                            )
-                            .clicked()
-                        {
-                            self.manager.build_all();
-                        }
+                        let any_buildable = self
+                            .manager
+                            .apps
+                            .iter()
+                            .any(|a| a.spec.build_cmd.is_some());
+                        if any_buildable {
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("Rebuild All"))
+                                        .corner_radius(CornerRadius::same(6)),
+                                )
+                                .clicked()
+                            {
+                                self.manager.build_all();
+                            }
 
-                        if amber_button(ui, "Build All Missing").clicked() {
-                            self.manager.build_all_missing();
+                            if amber_button(ui, "Build All Missing").clicked() {
+                                self.manager.build_all_missing();
+                            }
                         }
                     });
                 });
@@ -491,202 +498,188 @@ impl LauncherApp {
 
     fn draw_app_list(&mut self, ui: &mut egui::Ui) {
         let query = self.search.trim().to_lowercase();
-        let mut actions: Vec<PendingAction> = Vec::new();
+        let mut actions: Vec<(String, AppCardAction)> = Vec::new();
         let mut shown_count = 0usize;
+        let panel_h = ui.available_height().max(60.0);
 
-        ScrollArea::vertical()
-            .id_salt("app_list_scroll")
-            .auto_shrink([false, false])
+        Frame::new()
+            .fill(Color32::from_rgb(14, 15, 19))
+            .stroke(Stroke::new(1.0_f32, BORDER))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::same(8))
             .show(ui, |ui| {
-                for app in &self.manager.apps {
-                    if !query.is_empty() && !app_matches_query(&app.spec, &query) {
-                        continue;
-                    }
-                    shown_count += 1;
+                let inner_h = (panel_h - 16.0).max(40.0);
+                ui.set_min_height(inner_h);
+                ui.set_max_height(inner_h);
 
-                    let selected = self.selected_id == app.spec.id;
-                    let fill = if selected { SURFACE_ELEVATED } else { SURFACE };
-                    let stroke = if selected {
-                        Stroke::new(1.5_f32, AMBER)
-                    } else {
-                        Stroke::new(1.0_f32, BORDER)
-                    };
+                ScrollArea::vertical()
+                    .id_salt("app_list_scroll")
+                    .max_height(inner_h)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for app in &self.manager.apps {
+                            if !query.is_empty() && !app_matches_query(&app.spec, &query) {
+                                continue;
+                            }
+                            shown_count += 1;
 
-                    let resp = Frame::new()
-                        .fill(fill)
-                        .stroke(stroke)
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(Margin::symmetric(12, 10))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                if let Some(logo) = self.app_logos.get(&app.spec.id) {
-                                    ui.add(
-                                        egui::Image::new((logo.id(), Vec2::splat(38.0)))
-                                            .corner_radius(CornerRadius::same(6)),
-                                    );
-                                    ui.add_space(4.0);
-                                }
-                                ui.vertical(|ui| {
+                            let selected = self.selected_id == app.spec.id;
+                            let fill = if selected { SURFACE_ELEVATED } else { SURFACE };
+                            let stroke = if selected {
+                                Stroke::new(1.5_f32, AMBER)
+                            } else {
+                                Stroke::new(1.0_f32, BORDER)
+                            };
+
+                            let mut button_action: Option<AppCardAction> = None;
+                            let mut buttons_rect = Rect::NOTHING;
+                            let card_resp = Frame::new()
+                                .fill(fill)
+                                .stroke(stroke)
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(12, 8))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
-                                        ui.label(
-                                            RichText::new(&app.spec.name)
-                                                .font(FontId::proportional(15.5))
-                                                .strong()
-                                                .color(TEXT_PRIMARY),
-                                        );
-                                        draw_badge(ui, &app.spec.language, Color32::from_rgb(55, 65, 81), TEXT_PRIMARY);
-                                        draw_build_badge(ui, app.build_status);
-                                        draw_run_badge(ui, app.run_state);
-                                    });
-                                    ui.label(
-                                        RichText::new(&app.spec.framework)
-                                            .font(FontId::proportional(12.0))
-                                            .color(TEXT_MUTED),
-                                    );
-                                    ui.horizontal(|ui| {
-                                        let size_str = app
-                                            .binary_size_bytes
-                                            .map(format_bytes)
-                                            .unwrap_or_else(|| {
-                                                if app.spec.binary_path.is_none() {
-                                                    "Script".to_string()
-                                                } else {
-                                                    "—".to_string()
+                                        if let Some(logo) = self.app_logos.get(&app.spec.id) {
+                                            ui.add(
+                                                egui::Image::new((logo.id(), Vec2::splat(36.0)))
+                                                    .corner_radius(CornerRadius::same(6)),
+                                            );
+                                            ui.add_space(4.0);
+                                        }
+                                        ui.vertical(|ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new(&app.spec.name)
+                                                        .font(FontId::proportional(15.5))
+                                                        .strong()
+                                                        .color(TEXT_PRIMARY),
+                                                );
+                                                draw_badge(
+                                                    ui,
+                                                    &app.spec.language,
+                                                    Color32::from_rgb(55, 65, 81),
+                                                    TEXT_PRIMARY,
+                                                );
+                                                draw_build_badge(ui, app.build_status);
+                                                draw_run_badge(ui, app.run_state);
+                                            });
+                                            ui.label(
+                                                RichText::new(&app.spec.framework)
+                                                    .font(FontId::proportional(12.0))
+                                                    .color(TEXT_MUTED),
+                                            );
+                                            ui.horizontal(|ui| {
+                                                let size_str = app
+                                                    .binary_size_bytes
+                                                    .map(format_bytes)
+                                                    .unwrap_or_else(|| {
+                                                        if app.spec.binary_path.is_none() {
+                                                            "Script".to_string()
+                                                        } else {
+                                                            "—".to_string()
+                                                        }
+                                                    });
+                                                ui.label(
+                                                    RichText::new(format!("Bin: {size_str}"))
+                                                        .font(FontId::monospace(11.0))
+                                                        .color(TEXT_MUTED),
+                                                );
+
+                                                if app.run_state == RunState::Running {
+                                                    let ram_str = if app.ram_bytes > 0 {
+                                                        format_bytes(app.ram_bytes)
+                                                    } else {
+                                                        "…".to_string()
+                                                    };
+                                                    ui.label(
+                                                        RichText::new(format!(
+                                                            "• RAM: {ram_str}"
+                                                        ))
+                                                        .font(FontId::monospace(11.0))
+                                                        .color(SKY),
+                                                    );
+                                                    if let Some(ms) = app.startup_latency_ms {
+                                                        ui.label(
+                                                            RichText::new(format!("• {ms} ms"))
+                                                                .font(FontId::monospace(11.0))
+                                                                .color(EMERALD),
+                                                        );
+                                                    }
                                                 }
                                             });
-                                        ui.label(
-                                            RichText::new(format!("Bin: {size_str}"))
-                                                .font(FontId::monospace(11.0))
-                                                .color(TEXT_MUTED),
-                                        );
+                                        });
 
-                                        if app.run_state == RunState::Running {
-                                            let ram_str = if app.ram_bytes > 0 {
-                                                format_bytes(app.ram_bytes)
-                                            } else {
-                                                "…".to_string()
-                                            };
-                                            ui.label(
-                                                RichText::new(format!("• RAM: {ram_str}"))
-                                                    .font(FontId::monospace(11.0))
-                                                    .color(SKY),
-                                            );
-                                            if let Some(ms) = app.startup_latency_ms {
-                                                ui.label(
-                                                    RichText::new(format!("• {ms} ms"))
-                                                        .font(FontId::monospace(11.0))
-                                                        .color(EMERALD),
-                                                );
-                                            }
+                                        let btn_resp = ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                button_action = draw_app_action_buttons(ui, app);
+                                            },
+                                        );
+                                        buttons_rect = btn_resp.response.rect;
+                                    });
+                                })
+                                .response;
+
+                            let pointer_in_buttons = ui.input(|i| {
+                                i.pointer
+                                    .interact_pos()
+                                    .is_some_and(|p| buttons_rect.contains(p))
+                            });
+                            let card_hovered =
+                                ui.rect_contains_pointer(card_resp.rect) && !pointer_in_buttons;
+
+                            if let Some(act) = button_action {
+                                actions.push((app.spec.id.clone(), act));
+                            } else if card_hovered {
+                                if ui.input(|i| {
+                                    i.pointer
+                                        .button_double_clicked(egui::PointerButton::Primary)
+                                }) {
+                                    actions
+                                        .push((app.spec.id.clone(), AppCardAction::RunOrBuildAndRun));
+                                } else if ui.input(|i| i.pointer.primary_clicked()) {
+                                    self.selected_id = app.spec.id.clone();
+                                }
+                            }
+                            if selected && self.scroll_to_selected {
+                                card_resp.scroll_to_me(None);
+                                self.scroll_to_selected = false;
+                            }
+                            ui.add_space(2.0);
+                        }
+
+                        if shown_count == 0 && !query.is_empty() {
+                            Frame::new()
+                                .fill(SURFACE)
+                                .stroke(Stroke::new(1.0_f32, BORDER))
+                                .corner_radius(CornerRadius::same(8))
+                                .inner_margin(Margin::symmetric(16, 20))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.vertical_centered(|ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "No implementations match \"{}\"",
+                                                self.search.trim()
+                                            ))
+                                            .font(FontId::proportional(13.5))
+                                            .color(TEXT_MUTED),
+                                        );
+                                        ui.add_space(8.0);
+                                        if amber_button(ui, "Clear Filter").clicked() {
+                                            self.search.clear();
                                         }
                                     });
                                 });
-
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    let is_active = matches!(
-                                        app.run_state,
-                                        RunState::Running | RunState::Building
-                                    );
-
-                                    if is_active {
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    RichText::new("Stop").color(Color32::WHITE).strong(),
-                                                )
-                                                .fill(CRIMSON)
-                                                .corner_radius(CornerRadius::same(6)),
-                                            )
-                                            .clicked()
-                                        {
-                                            actions.push(PendingAction::Stop(app.spec.id.clone()));
-                                        }
-                                    } else {
-                                        if app.build_status == BuildStatus::Missing {
-                                            if amber_button(ui, "Build & Run").clicked() {
-                                                actions.push(PendingAction::BuildAndRun(app.spec.id.clone()));
-                                            }
-                                        } else if amber_button(ui, "Run").clicked() {
-                                            actions.push(PendingAction::Launch(app.spec.id.clone()));
-                                        }
-
-                                        if app.spec.build_cmd.is_some()
-                                            && ui
-                                                .add(
-                                                    egui::Button::new("Build")
-                                                        .corner_radius(CornerRadius::same(6)),
-                                                )
-                                                .clicked()
-                                        {
-                                            actions.push(PendingAction::Build(app.spec.id.clone()));
-                                        }
-                                    }
-                                });
-                            });
-                        })
-                        .response;
-
-                    let card_click = ui.interact(
-                        resp.rect,
-                        ui.id().with(("select_card", &app.spec.id)),
-                        Sense::click(),
-                    );
-                    if card_click.clicked() {
-                        self.selected_id = app.spec.id.clone();
-                    }
-                    if selected && self.scroll_to_selected {
-                        resp.scroll_to_me(None);
-                        self.scroll_to_selected = false;
-                    }
-                    ui.add_space(2.0);
-                }
-
-                if shown_count == 0 && !query.is_empty() {
-                    Frame::new()
-                        .fill(SURFACE)
-                        .stroke(Stroke::new(1.0_f32, BORDER))
-                        .corner_radius(CornerRadius::same(8))
-                        .inner_margin(Margin::symmetric(16, 20))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.vertical_centered(|ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "No implementations match \"{}\"",
-                                        self.search.trim()
-                                    ))
-                                    .font(FontId::proportional(13.5))
-                                    .color(TEXT_MUTED),
-                                );
-                                ui.add_space(8.0);
-                                if amber_button(ui, "Clear Filter").clicked() {
-                                    self.search.clear();
-                                }
-                            });
-                        });
-                }
+                        }
+                    });
             });
 
-        for action in actions {
-            match action {
-                PendingAction::Launch(id) => {
-                    self.selected_id = id.clone();
-                    self.manager.launch_app(&id, false);
-                }
-                PendingAction::Build(id) => {
-                    self.selected_id = id.clone();
-                    self.manager.build_app(&id, false);
-                }
-                PendingAction::BuildAndRun(id) => {
-                    self.selected_id = id.clone();
-                    self.manager.build_app(&id, true);
-                }
-                PendingAction::Stop(id) => {
-                    self.selected_id = id.clone();
-                    self.manager.stop_app(&id);
-                }
-            }
+        for (id, action) in actions {
+            self.selected_id = id.clone();
+            self.execute_app_action(&id, action);
         }
     }
 
@@ -698,7 +691,9 @@ impl LauncherApp {
             return;
         };
 
-        let mut action: Option<DetailAction> = None;
+        let mut app_action: Option<AppCardAction> = None;
+        let mut detail_action: Option<DetailAction> = None;
+        let panel_h = ui.available_height().max(60.0);
 
         Frame::new()
             .fill(SURFACE)
@@ -706,7 +701,15 @@ impl LauncherApp {
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(14))
             .show(ui, |ui| {
+                let inner_h = (panel_h - 28.0).max(40.0);
+                ui.set_min_height(inner_h);
+                ui.set_max_height(inner_h);
                 let app = &self.manager.apps[idx];
+                ScrollArea::vertical()
+                    .id_salt(("detail_panel_scroll", &app.spec.id))
+                    .max_height(inner_h)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if let Some(logo) = self.app_logos.get(&app.spec.id) {
                         ui.add(
@@ -792,39 +795,8 @@ impl LauncherApp {
 
                 // Action buttons
                 ui.horizontal(|ui| {
-                    let is_active =
-                        matches!(app.run_state, RunState::Running | RunState::Building);
-                    if is_active {
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Stop Process").color(Color32::WHITE).strong(),
-                                )
-                                .fill(CRIMSON)
-                                .corner_radius(CornerRadius::same(6)),
-                            )
-                            .clicked()
-                        {
-                            action = Some(DetailAction::Stop);
-                        }
-                    } else {
-                        if amber_button(ui, "Launch").clicked() {
-                            action = Some(DetailAction::Launch);
-                        }
-                        if app.spec.build_cmd.is_some()
-                            && ui
-                                .add(
-                                    egui::Button::new(if app.build_status == BuildStatus::Built {
-                                        "Rebuild"
-                                    } else {
-                                        "Build"
-                                    })
-                                    .corner_radius(CornerRadius::same(6)),
-                                )
-                                .clicked()
-                        {
-                            action = Some(DetailAction::Build);
-                        }
+                    if let Some(act) = draw_app_action_buttons(ui, app) {
+                        app_action = Some(act);
                     }
                     if ui
                         .add(
@@ -833,33 +805,9 @@ impl LauncherApp {
                         )
                         .clicked()
                     {
-                        action = Some(DetailAction::OpenFolder);
+                        detail_action = Some(DetailAction::OpenFolder);
                     }
                 });
-
-                if app.pending_unbuilt_prompt {
-                    ui.add_space(6.0);
-                    Frame::new()
-                        .fill(Color32::from_rgba_unmultiplied(255, 193, 7, 25))
-                        .stroke(Stroke::new(1.0_f32, AMBER))
-                        .corner_radius(CornerRadius::same(6))
-                        .inner_margin(Margin::symmetric(10, 6))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("Binary missing on disk.")
-                                        .color(AMBER)
-                                        .strong(),
-                                );
-                                if amber_button(ui, "Build & Launch Now").clicked() {
-                                    action = Some(DetailAction::BuildAndRun);
-                                }
-                                if ui.small_button("Dismiss").clicked() {
-                                    action = Some(DetailAction::DismissPrompt);
-                                }
-                            });
-                        });
-                }
 
                 ui.add_space(10.0);
 
@@ -872,7 +820,7 @@ impl LauncherApp {
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.small_button("Clear").clicked() {
-                            action = Some(DetailAction::ClearLogs);
+                            detail_action = Some(DetailAction::ClearLogs);
                         }
                         if ui.small_button("Copy").clicked() {
                             let joined = app
@@ -893,11 +841,11 @@ impl LauncherApp {
                     .corner_radius(CornerRadius::same(6))
                     .inner_margin(Margin::same(8))
                     .show(ui, |ui| {
-                        let avail_h = ui.available_height().max(160.0);
+                        let log_h = (ui.available_height() - 12.0).max(80.0);
                         ScrollArea::vertical()
                             .id_salt(("log_scroll", &app.spec.id))
                             .stick_to_bottom(self.auto_scroll)
-                            .max_height(avail_h)
+                            .max_height(log_h)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 if app.logs.is_empty() {
@@ -922,27 +870,35 @@ impl LauncherApp {
                                 }
                             });
                     });
+                    });
             });
 
-        if let Some(act) = action {
-            let id = self.selected_id.clone();
+        let id = self.selected_id.clone();
+        if let Some(act) = app_action {
+            self.execute_app_action(&id, act);
+        }
+        if let Some(act) = detail_action {
             match act {
-                DetailAction::Launch => self.manager.launch_app(&id, false),
-                DetailAction::Build => self.manager.build_app(&id, false),
-                DetailAction::BuildAndRun => self.manager.build_app(&id, true),
-                DetailAction::Stop => self.manager.stop_app(&id),
                 DetailAction::OpenFolder => self.manager.open_app_folder(&id),
                 DetailAction::ClearLogs => {
                     if let Some(i) = self.manager.app_index(&id) {
                         self.manager.apps[i].logs.clear();
                     }
                 }
-                DetailAction::DismissPrompt => {
-                    if let Some(i) = self.manager.app_index(&id) {
-                        self.manager.apps[i].pending_unbuilt_prompt = false;
-                    }
-                }
             }
+        }
+    }
+
+    fn execute_app_action(&mut self, id: &str, action: AppCardAction) {
+        if id.is_empty() {
+            return;
+        }
+        match action {
+            AppCardAction::Run => self.manager.launch_app(id, false),
+            AppCardAction::Build => self.manager.build_app(id, false),
+            AppCardAction::BuildAndRun => self.manager.build_app(id, true),
+            AppCardAction::RunOrBuildAndRun => self.manager.launch_app(id, true),
+            AppCardAction::Stop => self.manager.stop_app(id),
         }
     }
 
@@ -997,10 +953,17 @@ impl LauncherApp {
             self.move_selection(-1);
         }
 
-        if !text_input_focused && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::R))
-        {
-            if !self.selected_id.is_empty() {
-                self.manager.launch_app(&self.selected_id, true);
+        if !text_input_focused {
+            let run_selected = ctx.input_mut(|i| {
+                i.consume_key(egui::Modifiers::NONE, egui::Key::R)
+                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+            });
+            if run_selected {
+                let id = self.selected_id.clone();
+                self.execute_app_action(&id, AppCardAction::RunOrBuildAndRun);
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::B)) {
+                let id = self.selected_id.clone();
+                self.execute_app_action(&id, AppCardAction::Build);
             }
         }
     }
@@ -1016,7 +979,7 @@ impl LauncherApp {
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(410.0, 240.0))
+            .fixed_size(Vec2::new(430.0, 275.0))
             .frame(
                 Frame::new()
                     .fill(SURFACE)
@@ -1026,7 +989,7 @@ impl LauncherApp {
             )
             .show(ctx, |ui| {
                 ui.label(
-                    RichText::new("Navigate and launch implementations quickly from the keyboard:")
+                    RichText::new("Navigate, build, and launch implementations from the keyboard:")
                         .font(FontId::proportional(12.5))
                         .color(TEXT_MUTED),
                 );
@@ -1037,7 +1000,8 @@ impl LauncherApp {
                     .spacing([14.0, 10.0])
                     .show(ui, |ui| {
                         draw_shortcut_row(ui, "Up / Down", "Move selection up or down in the GUI list");
-                        draw_shortcut_row(ui, "R", "Run (launch) the selected GUI app");
+                        draw_shortcut_row(ui, "R / Enter", "Run (or Build & Run) the selected GUI app");
+                        draw_shortcut_row(ui, "B", "Build or Rebuild the selected GUI app");
                         draw_shortcut_row(ui, "Ctrl + F", "Focus the filter search box");
                         draw_shortcut_row(ui, "Esc", "Clear or unfocus search, or close this popup");
                         draw_shortcut_row(ui, "? / F1", "Open or close this keyboard shortcuts help");
@@ -1106,20 +1070,29 @@ impl eframe::App for LauncherApp {
                 ui.add_space(8.0);
 
                 let total_w = ui.available_width();
-                let left_w = (total_w * 0.55).max(460.0).min(total_w - 360.0);
-                let avail_h = ui.available_height();
+                let gap = 8.0_f32;
+                let (left_w, right_w) = compute_equal_split_widths(total_w, gap);
+                let panel_h = ui.available_height().max(120.0);
 
                 ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
                     ui.allocate_ui_with_layout(
-                        Vec2::new(left_w, avail_h),
+                        Vec2::new(left_w, panel_h),
                         Layout::top_down(Align::Min),
-                        |ui| self.draw_app_list(ui),
+                        |ui| {
+                            ui.set_min_height(panel_h);
+                            ui.set_max_height(panel_h);
+                            self.draw_app_list(ui);
+                        },
                     );
-                    ui.add_space(6.0);
                     ui.allocate_ui_with_layout(
-                        Vec2::new(ui.available_width(), avail_h),
+                        Vec2::new(right_w, panel_h),
                         Layout::top_down(Align::Min),
-                        |ui| self.draw_detail_panel(ui),
+                        |ui| {
+                            ui.set_min_height(panel_h);
+                            ui.set_max_height(panel_h);
+                            self.draw_detail_panel(ui);
+                        },
                     );
                 });
             });
@@ -1132,21 +1105,68 @@ impl eframe::App for LauncherApp {
     }
 }
 
-enum PendingAction {
-    Launch(String),
-    Build(String),
-    BuildAndRun(String),
-    Stop(String),
+fn compute_equal_split_widths(total_w: f32, gap: f32) -> (f32, f32) {
+    let usable = (total_w - gap).max(0.0);
+    let half = usable * 0.5;
+    (half, usable - half)
+}
+
+#[derive(Clone, Copy)]
+enum AppCardAction {
+    Run,
+    Build,
+    BuildAndRun,
+    RunOrBuildAndRun,
+    Stop,
 }
 
 enum DetailAction {
-    Launch,
-    Build,
-    BuildAndRun,
-    Stop,
     OpenFolder,
     ClearLogs,
-    DismissPrompt,
+}
+
+/// Renders the shared Stop / Run / Build & Run / Build|Rebuild controls for one app.
+fn draw_app_action_buttons(ui: &mut egui::Ui, app: &AppRuntime) -> Option<AppCardAction> {
+    let mut action = None;
+    let is_active = matches!(app.run_state, RunState::Running | RunState::Building);
+
+    if is_active {
+        if ui
+            .add(
+                egui::Button::new(RichText::new("Stop").color(Color32::WHITE).strong())
+                    .fill(CRIMSON)
+                    .corner_radius(CornerRadius::same(6)),
+            )
+            .clicked()
+        {
+            action = Some(AppCardAction::Stop);
+        }
+        return action;
+    }
+
+    if app.build_status == BuildStatus::Missing {
+        if amber_button(ui, "Build & Run").clicked() {
+            action = Some(AppCardAction::BuildAndRun);
+        }
+    } else if amber_button(ui, "Run").clicked() {
+        action = Some(AppCardAction::Run);
+    }
+
+    if app.spec.build_cmd.is_some() {
+        let build_label = if app.build_status == BuildStatus::Built {
+            "Rebuild"
+        } else {
+            "Build"
+        };
+        if ui
+            .add(egui::Button::new(build_label).corner_radius(CornerRadius::same(6)))
+            .clicked()
+        {
+            action = Some(AppCardAction::Build);
+        }
+    }
+
+    action
 }
 
 fn paint_stylish_title(ui: &mut egui::Ui) {
@@ -1389,6 +1409,7 @@ fn kv_line(ui: &mut egui::Ui, key: &str, val: &str) {
 #[cfg(test)]
 mod tests {
     use super::compute_moved_selection;
+    use eframe::egui::{self, Align, Frame, Layout, Margin, Pos2};
 
     #[test]
     fn move_selection_clamps_and_recovers() {
@@ -1399,5 +1420,173 @@ mod tests {
         assert_eq!(compute_moved_selection(&ids, "missing", 1).as_deref(), Some("cgui"));
         assert_eq!(compute_moved_selection(&ids, "missing", -1).as_deref(), Some("gogui"));
         assert_eq!(compute_moved_selection(&[], "cgui", 1), None);
+    }
+
+    #[test]
+    fn card_row_buttons_and_card_selection_both_receive_clicks() {
+        let ctx = egui::Context::default();
+
+        let simulate = |pos: Option<Pos2>, pressed: bool| -> (bool, bool, Pos2, Pos2) {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(500.0, 200.0))),
+                ..Default::default()
+            };
+            if let Some(p) = pos {
+                raw.events.push(egui::Event::PointerMoved(p));
+                raw.events.push(egui::Event::PointerButton {
+                    pos: p,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut btn_clicked = false;
+            let mut card_clicked = false;
+            let mut btn_center = Pos2::ZERO;
+            let mut card_only_pt = Pos2::ZERO;
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mut inner_btn_rect = egui::Rect::NOTHING;
+                    let mut buttons_rect = egui::Rect::NOTHING;
+                    let card_resp = Frame::new()
+                        .inner_margin(Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_width(400.0);
+                            ui.horizontal(|ui| {
+                                ui.label("App Title");
+                                let btn_resp = ui.with_layout(
+                                    Layout::right_to_left(Align::Center),
+                                    |ui| {
+                                        let r = ui.button("Run");
+                                        inner_btn_rect = r.rect;
+                                        if r.clicked() {
+                                            btn_clicked = true;
+                                        }
+                                    },
+                                );
+                                buttons_rect = btn_resp.response.rect;
+                            });
+                        })
+                        .response;
+
+                    let pointer_in_buttons = ui.input(|i| {
+                        i.pointer
+                            .interact_pos()
+                            .is_some_and(|p| buttons_rect.contains(p))
+                    });
+                    let card_hovered =
+                        ui.rect_contains_pointer(card_resp.rect) && !pointer_in_buttons;
+                    if !btn_clicked && card_hovered && ui.input(|i| i.pointer.primary_clicked()) {
+                        card_clicked = true;
+                    }
+                    btn_center = inner_btn_rect.center();
+                    card_only_pt = Pos2::new(card_resp.rect.left() + 20.0, card_resp.rect.center().y);
+                });
+            });
+            (btn_clicked, card_clicked, btn_center, card_only_pt)
+        };
+
+        // Frame 1: lay out geometry.
+        let (_, _, btn_center, card_only_pt) = simulate(None, false);
+        // Frame 2-3: press & release on button center.
+        simulate(Some(btn_center), true);
+        let (btn_clicked, card_clicked, _, _) = simulate(Some(btn_center), false);
+        assert!(btn_clicked, "inner Run button must receive click");
+        assert!(!card_clicked, "card selection must not steal inner button click");
+
+        // Frame 4-5: press & release on card background outside button.
+        simulate(Some(card_only_pt), true);
+        let (btn_clicked2, card_clicked2, _, _) = simulate(Some(card_only_pt), false);
+        assert!(!btn_clicked2);
+        assert!(card_clicked2, "card background must still receive click");
+    }
+
+    #[test]
+    fn split_pane_gives_equal_width_and_height_bounds() {
+        use super::compute_equal_split_widths;
+
+        let (l, r) = compute_equal_split_widths(1156.0, 8.0);
+        assert_eq!(l, r);
+        assert_eq!(l + r + 8.0, 1156.0);
+
+        let ctx = egui::Context::default();
+        let mut app = super::LauncherApp::new();
+        for (w, h) in [(1180.0_f32, 760.0_f32), (960.0_f32, 620.0_f32)] {
+            let mut left_rect = egui::Rect::NOTHING;
+            let mut right_rect = egui::Rect::NOTHING;
+            let mut panel_h = 0.0_f32;
+
+            for _ in 0..2 {
+                let raw = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(w, h))),
+                    ..Default::default()
+                };
+                let _ = ctx.run(raw, |ctx| {
+                    app.configure_style(ctx);
+                    egui::TopBottomPanel::bottom("test_status").show(ctx, |ui| {
+                        ui.label("Status");
+                    });
+                    egui::CentralPanel::default()
+                        .frame(Frame::new().inner_margin(Margin::same(12)))
+                        .show(ctx, |ui| {
+                            app.draw_crimson_header(ui);
+                            ui.add_space(8.0);
+                            app.draw_toolbar(ui);
+                            ui.add_space(8.0);
+
+                            let total_w = ui.available_width();
+                            let gap = 8.0_f32;
+                            let (lw, rw) = compute_equal_split_widths(total_w, gap);
+                            panel_h = ui.available_height().max(120.0);
+
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                left_rect = ui
+                                    .allocate_ui_with_layout(
+                                        egui::Vec2::new(lw, panel_h),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.set_min_height(panel_h);
+                                            ui.set_max_height(panel_h);
+                                            app.draw_app_list(ui);
+                                        },
+                                    )
+                                    .response
+                                    .rect;
+                                right_rect = ui
+                                    .allocate_ui_with_layout(
+                                        egui::Vec2::new(rw, panel_h),
+                                        Layout::top_down(Align::Min),
+                                        |ui| {
+                                            ui.set_min_height(panel_h);
+                                            ui.set_max_height(panel_h);
+                                            app.draw_detail_panel(ui);
+                                        },
+                                    )
+                                    .response
+                                    .rect;
+                            });
+                        });
+                });
+            }
+
+            assert!(
+                (left_rect.width() - right_rect.width()).abs() <= 1.0,
+                "widths differ at {w}x{h}: left={} right={}",
+                left_rect.width(),
+                right_rect.width()
+            );
+            assert!(
+                (left_rect.height() - right_rect.height()).abs() <= 1.0,
+                "heights differ at {w}x{h}: left={} right={} panel_h={panel_h}",
+                left_rect.height(),
+                right_rect.height()
+            );
+            assert!(
+                (left_rect.top() - right_rect.top()).abs() <= 1.0
+                    && (left_rect.bottom() - right_rect.bottom()).abs() <= 1.0,
+                "vertical edges misaligned at {w}x{h}: left={left_rect:?} right={right_rect:?}"
+            );
+        }
     }
 }

@@ -12,6 +12,7 @@ import java.awt.GraphicsEnvironment;
 import java.awt.KeyEventDispatcher;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -19,16 +20,24 @@ import java.awt.event.WindowEvent;
 /**
  * Frameless, per-pixel translucent {@link JFrame} hosting {@link FramelessPopupPanel}.
  *
- * <p>Supports smooth header dragging, exact-shape hit-testing, Escape-to-close key binding,
- * and clean resource disposal.
+ * <p>Supports smooth header dragging, exact-shape hit-testing, keyboard navigation,
+ * Escape-to-close key binding, and clean resource disposal.
  */
 public class FramelessPopupWindow extends JFrame {
 
     private static final long serialVersionUID = 1L;
     private static final String CLOSE_ACTION_KEY = "closePopupOnEscape";
+    private static final int KEYBOARD_MODIFIER_MASK =
+            InputEvent.SHIFT_DOWN_MASK
+                    | InputEvent.CTRL_DOWN_MASK
+                    | InputEvent.ALT_DOWN_MASK
+                    | InputEvent.META_DOWN_MASK
+                    | InputEvent.ALT_GRAPH_DOWN_MASK;
 
     private final FramelessPopupPanel popupPanel;
-    private final transient KeyEventDispatcher escapeDispatcher;
+    private final transient KeyEventDispatcher keyDispatcher;
+    private boolean spaceKeyDown;
+    private boolean homeKeyDown;
 
     /**
      * Creates a popup window with default {@code "Today"} pill label and empty content hook.
@@ -62,24 +71,119 @@ public class FramelessPopupWindow extends JFrame {
 
         installEscapeHandlers();
 
-        // Ensure Escape still works even if a child component inside contentHook takes focus
-        this.escapeDispatcher = event -> {
-            if (event.getID() == KeyEvent.KEY_PRESSED
-                    && event.getKeyCode() == KeyEvent.VK_ESCAPE
-                    && isActive()) {
-                dispose();
-                return true;
-            }
-            return false;
-        };
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(escapeDispatcher);
+        // Handle popup-wide keyboard shortcuts immediately on open regardless of child focus
+        this.keyDispatcher = this::dispatchWindowKeyEvent;
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keyDispatcher);
 
         addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowOpened(WindowEvent e) {
+                popupPanel.requestFocusInWindow();
+            }
+
+            @Override
+            public void windowDeactivated(WindowEvent e) {
+                spaceKeyDown = false;
+                homeKeyDown = false;
+            }
+
+            @Override
+            public void windowLostFocus(WindowEvent e) {
+                spaceKeyDown = false;
+                homeKeyDown = false;
+            }
+
             @Override
             public void windowClosed(WindowEvent e) {
                 cleanup();
             }
         });
+    }
+
+    private boolean dispatchWindowKeyEvent(KeyEvent event) {
+        if (!isActive()) {
+            return false;
+        }
+
+        int id = event.getID();
+        int keyCode = event.getKeyCode();
+
+        if (id == KeyEvent.KEY_RELEASED) {
+            if (keyCode == KeyEvent.VK_SPACE) {
+                spaceKeyDown = false;
+                return true;
+            }
+            if (keyCode == KeyEvent.VK_HOME) {
+                homeKeyDown = false;
+                return true;
+            }
+            return false;
+        }
+
+        int modifiers = event.getModifiersEx() & KEYBOARD_MODIFIER_MASK;
+        if (id == KeyEvent.KEY_TYPED) {
+            return modifiers == 0 && event.getKeyChar() == ' ';
+        }
+
+        if (id != KeyEvent.KEY_PRESSED) {
+            return false;
+        }
+
+        if (keyCode == KeyEvent.VK_ESCAPE) {
+            dispose();
+            return true;
+        }
+
+        if (modifiers != 0) {
+            return false;
+        }
+
+        switch (keyCode) {
+            case KeyEvent.VK_SPACE:
+                if (!spaceKeyDown) {
+                    spaceKeyDown = true;
+                    popupPanel.activatePillAction();
+                }
+                return true;
+
+            case KeyEvent.VK_HOME:
+                if (!homeKeyDown) {
+                    homeKeyDown = true;
+                    popupPanel.activatePillAction();
+                }
+                return true;
+
+            case KeyEvent.VK_LEFT:
+                if (popupPanel.isCalendarBodyEnabled()) {
+                    popupPanel.getCalendarController().navigatePreviousMonth();
+                    popupPanel.repaint();
+                }
+                return true;
+
+            case KeyEvent.VK_RIGHT:
+                if (popupPanel.isCalendarBodyEnabled()) {
+                    popupPanel.getCalendarController().navigateNextMonth();
+                    popupPanel.repaint();
+                }
+                return true;
+
+            case KeyEvent.VK_UP:
+                if (popupPanel.isCalendarBodyEnabled()) {
+                    popupPanel.getCalendarController().navigateNextYear();
+                    popupPanel.repaint();
+                }
+                return true;
+
+            case KeyEvent.VK_DOWN:
+                if (popupPanel.isCalendarBodyEnabled()) {
+                    popupPanel.getCalendarController().navigatePreviousYear();
+                    popupPanel.repaint();
+                }
+                return true;
+
+            default:
+                return false;
+        }
     }
 
     public FramelessPopupPanel getPopupPanel() {
@@ -93,7 +197,7 @@ public class FramelessPopupWindow extends JFrame {
     }
 
     private void cleanup() {
-        KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(escapeDispatcher);
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keyDispatcher);
         popupPanel.disposeResources();
     }
 

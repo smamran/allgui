@@ -70,17 +70,52 @@ void CguiCalendar_JumpToToday(CguiState *state) {
     CguiCalendar_InitToday(state);
 }
 
+static void syncSelectionAfterViewChange(CguiState *state, int oldYear, int oldMonth) {
+    if (!state) return;
+    if (state->selectedDay > 0 &&
+        state->selectedYear == oldYear &&
+        state->selectedMonth == oldMonth) {
+        int maxDay = CguiCalendar_DaysInMonth(state->viewYear, state->viewMonth);
+        int clampedDay = state->selectedDay;
+        if (clampedDay > maxDay) {
+            clampedDay = maxDay;
+        }
+        state->selectedYear = state->viewYear;
+        state->selectedMonth = state->viewMonth;
+        state->selectedDay = clampedDay;
+        state->todayFocused = (state->selectedYear == state->todayYear &&
+                               state->selectedMonth == state->todayMonth &&
+                               state->selectedDay == state->todayDay);
+    }
+    state->hoveredDay = 0;
+    state->pressedDay = 0;
+}
+
 void CguiCalendar_StepMonth(CguiState *state, int delta) {
     if (!state || delta == 0) return;
 
+    int oldYear = state->viewYear;
+    int oldMonth = state->viewMonth;
     int totalMonths = (state->viewYear * 12) + (state->viewMonth - 1) + delta;
     if (totalMonths < 12) totalMonths = 12;             /* clamp >= year 1 */
     if (totalMonths > 9999 * 12 + 11) totalMonths = 9999 * 12 + 11;
 
     state->viewYear = totalMonths / 12;
     state->viewMonth = (totalMonths % 12) + 1;
-    state->hoveredDay = 0;
-    state->pressedDay = 0;
+    syncSelectionAfterViewChange(state, oldYear, oldMonth);
+}
+
+void CguiCalendar_StepYear(CguiState *state, int delta) {
+    if (!state || delta == 0) return;
+
+    int oldYear = state->viewYear;
+    int oldMonth = state->viewMonth;
+    int newYear = state->viewYear + delta;
+    if (newYear < 1) newYear = 1;
+    if (newYear > 9999) newYear = 9999;
+
+    state->viewYear = newYear;
+    syncSelectionAfterViewChange(state, oldYear, oldMonth);
 }
 
 void CguiCalendar_GetCellRect(int row, int col, GpRectF *outRect) {

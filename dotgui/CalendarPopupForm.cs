@@ -187,25 +187,48 @@ namespace DotGui
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            if (keyData == Keys.Escape)
+            switch (keyData)
             {
-                Close();
-                return true;
-            }
+                case Keys.Escape:
+                    Close();
+                    return true;
 
-            if (keyData == Keys.Left)
-            {
-                NavigateMonth(-1);
-                return true;
-            }
+                case Keys.Left:
+                    NavigateMonth(-1);
+                    return true;
 
-            if (keyData == Keys.Right)
-            {
-                NavigateMonth(1);
-                return true;
+                case Keys.Right:
+                    NavigateMonth(1);
+                    return true;
+
+                case Keys.Up:
+                    NavigateYear(1);
+                    return true;
+
+                case Keys.Down:
+                    NavigateYear(-1);
+                    return true;
+
+                case Keys.Space:
+                case Keys.Home:
+                    if (!IsRepeatKeyMessage(msg))
+                    {
+                        OnActionButtonClick();
+                    }
+                    return true;
             }
 
             return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private static bool IsRepeatKeyMessage(Message msg)
+        {
+            if (msg.Msg != NativeMethods.WM_KEYDOWN && msg.Msg != NativeMethods.WM_SYSKEYDOWN)
+            {
+                return false;
+            }
+
+            return (msg.LParam.ToInt64() & 0x40000000L) != 0;
         }
 
         protected override void WndProc(ref Message m)
@@ -1326,9 +1349,31 @@ namespace DotGui
                 targetYear++;
             }
 
-            if (targetYear < 1 || targetYear > 9999)
+            NavigateToMonthYear(targetYear, targetMonth);
+        }
+
+        private void NavigateYear(int deltaYears)
+        {
+            int targetYear = Math.Max(1, Math.Min(9999, _displayYear + deltaYears));
+            NavigateToMonthYear(targetYear, _displayMonth);
+        }
+
+        private void NavigateToMonthYear(int targetYear, int targetMonth)
+        {
+            if (targetYear < 1 || targetYear > 9999 || targetMonth < 1 || targetMonth > 12)
             {
                 return;
+            }
+
+            if (targetYear == _displayYear && targetMonth == _displayMonth)
+            {
+                return;
+            }
+
+            if (_selectedDate.Year == _displayYear && _selectedDate.Month == _displayMonth)
+            {
+                int clampedDay = Math.Min(_selectedDate.Day, DateTime.DaysInMonth(targetYear, targetMonth));
+                _selectedDate = new DateTime(targetYear, targetMonth, clampedDay);
             }
 
             _displayYear = targetYear;

@@ -8,6 +8,7 @@
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
+#include <QShowEvent>
 #include <QVBoxLayout>
 
 CalendarShellWindow::CalendarShellWindow(QWidget* parent)
@@ -22,9 +23,12 @@ CalendarShellWindow::CalendarShellWindow(QWidget* parent)
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setAttribute(Qt::WA_NoSystemBackground, true);
+    setFocusPolicy(Qt::StrongFocus);
     setWindowTitle(tr("Calendar"));
 
     // Content canvas hosting the interactive monthly calendar grid
+    m_header->setFocusPolicy(Qt::NoFocus);
+    m_contentContainer->setFocusPolicy(Qt::NoFocus);
     m_contentContainer->setAttribute(Qt::WA_TranslucentBackground, true);
     m_contentLayout->setContentsMargins(0, 0, 0, 0);
     m_contentLayout->setSpacing(0);
@@ -131,11 +135,76 @@ void CalendarShellWindow::resizeEvent(QResizeEvent* event) {
     updateChildGeometry();
 }
 
+void CalendarShellWindow::showEvent(QShowEvent* event) {
+    QWidget::showEvent(event);
+    if (!event->spontaneous()) {
+        activateWindow();
+        setFocus(Qt::ActiveWindowFocusReason);
+    }
+}
+
 void CalendarShellWindow::keyPressEvent(QKeyEvent* event) {
-    if (event->key() == Qt::Key_Escape) {
+    const Qt::KeyboardModifiers mods = event->modifiers()
+        & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+
+    switch (event->key()) {
+    case Qt::Key_Escape:
+        event->accept();
         close();
         return;
+
+    case Qt::Key_Space:
+    case Qt::Key_Home:
+        if (mods != Qt::NoModifier) {
+            break;
+        }
+        event->accept();
+        if (!event->isAutoRepeat()) {
+            if (m_actionButton && m_actionButton->isEnabled()) {
+                m_actionButton->click();
+            } else if (m_calendarGrid) {
+                m_calendarGrid->jumpToToday();
+                emit actionClicked();
+            }
+        }
+        return;
+
+    case Qt::Key_Left:
+        if (mods != Qt::NoModifier || !m_calendarGrid) {
+            break;
+        }
+        event->accept();
+        m_calendarGrid->navigateMonth(-1);
+        return;
+
+    case Qt::Key_Right:
+        if (mods != Qt::NoModifier || !m_calendarGrid) {
+            break;
+        }
+        event->accept();
+        m_calendarGrid->navigateMonth(1);
+        return;
+
+    case Qt::Key_Up:
+        if (mods != Qt::NoModifier || !m_calendarGrid) {
+            break;
+        }
+        event->accept();
+        m_calendarGrid->navigateYear(1);
+        return;
+
+    case Qt::Key_Down:
+        if (mods != Qt::NoModifier || !m_calendarGrid) {
+            break;
+        }
+        event->accept();
+        m_calendarGrid->navigateYear(-1);
+        return;
+
+    default:
+        break;
     }
+
     QWidget::keyPressEvent(event);
 }
 

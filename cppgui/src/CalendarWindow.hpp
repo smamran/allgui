@@ -30,6 +30,9 @@ public:
     /// Navigates backward (-1) or forward (+1) by one month, wrapping across years.
     void NavigateMonth(int delta);
 
+    /// Navigates backward (-1) or forward (+1) by one year, preserving the displayed month.
+    void NavigateYear(int delta);
+
     /// Jumps to the system's current local month/year, focuses today's cell,
     /// and starts (or restarts) the 1.8s golden glitter burst animation.
     void JumpToTodayAndGlitter();
@@ -47,7 +50,7 @@ protected:
     void OnPillClick() override;
 
     bool OnTimerTick(UINT_PTR timerId) override;
-    bool OnKeyDown(WPARAM virtualKey) override;
+    bool OnKeyDown(WPARAM virtualKey, LPARAM lParam) override;
 
 private:
     struct GlitterParticle {
@@ -84,6 +87,7 @@ private:
     static Gdiplus::RectF CellPillRect(int row, int col);
 
     void LoadLogoWatermark();
+    void ClampSelectionToView(int oldYear, int oldMonth);
     void InitGlitterParticles();
     void StopGlitter();
 

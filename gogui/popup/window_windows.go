@@ -52,6 +52,8 @@ var (
 	procReleaseDC                     = user32.NewProc("ReleaseDC")
 	procSystemParametersInfoW         = user32.NewProc("SystemParametersInfoW")
 	procShowWindow                    = user32.NewProc("ShowWindow")
+	procSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
+	procSetFocus                      = user32.NewProc("SetFocus")
 
 	procCreateCompatibleDC = gdi32.NewProc("CreateCompatibleDC")
 	procDeleteDC           = gdi32.NewProc("DeleteDC")
@@ -82,6 +84,12 @@ const (
 	wmDpiChanged     = 0x02E0
 
 	vkEscape = 0x1B
+	vkSpace  = 0x20
+	vkHome   = 0x24
+	vkLeft   = 0x25
+	vkUp     = 0x26
+	vkRight  = 0x27
+	vkDown   = 0x28
 
 	htClient = 1
 
@@ -203,6 +211,8 @@ type Config struct {
 	HeaderLabels func() (month, year string)
 	OnPrevMonth  func()
 	OnNextMonth  func()
+	OnPrevYear   func()
+	OnNextYear   func()
 	OnPillClick  func()
 	OnUpdate     func(now time.Time) bool
 	Hooks        ContentHooks
@@ -349,6 +359,8 @@ func Run(cfg Config) error {
 
 	w.redraw()
 	procShowWindow.Call(hwnd, swShow)
+	procSetForegroundWindow.Call(hwnd)
+	procSetFocus.Call(hwnd)
 
 	var msg msgW
 	for {
@@ -733,8 +745,45 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 
 	case wmKeyDown:
-		if wParam == vkEscape {
+		isRepeat := (lParam & (1 << 30)) != 0
+		switch wParam {
+		case vkEscape:
 			procDestroyWindow.Call(hwnd)
+			return 0
+		case vkSpace, vkHome:
+			if !isRepeat && w.cfg.OnPillClick != nil {
+				w.cfg.OnPillClick()
+				w.syncAnimLoop()
+				w.redraw()
+			}
+			return 0
+		case vkLeft:
+			if w.cfg.OnPrevMonth != nil {
+				w.cfg.OnPrevMonth()
+				w.syncAnimLoop()
+				w.redraw()
+			}
+			return 0
+		case vkRight:
+			if w.cfg.OnNextMonth != nil {
+				w.cfg.OnNextMonth()
+				w.syncAnimLoop()
+				w.redraw()
+			}
+			return 0
+		case vkUp:
+			if w.cfg.OnNextYear != nil {
+				w.cfg.OnNextYear()
+				w.syncAnimLoop()
+				w.redraw()
+			}
+			return 0
+		case vkDown:
+			if w.cfg.OnPrevYear != nil {
+				w.cfg.OnPrevYear()
+				w.syncAnimLoop()
+				w.redraw()
+			}
 			return 0
 		}
 

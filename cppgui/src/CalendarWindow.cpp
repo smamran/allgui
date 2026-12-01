@@ -149,14 +149,42 @@ Gdiplus::RectF CalendarWindow::CellPillRect(int row, int col) {
     };
 }
 
+void CalendarWindow::ClampSelectionToView(int oldYear, int oldMonth) {
+    if (selectedDay_.has_value() &&
+        selectedDay_->year == oldYear &&
+        selectedDay_->month == oldMonth) {
+        const int maxDay = DaysInMonth(viewYear_, viewMonth_);
+        selectedDay_ = YearMonthDay{
+            viewYear_,
+            viewMonth_,
+            std::clamp(selectedDay_->day, 1, maxDay)
+        };
+    }
+}
+
 void CalendarWindow::NavigateMonth(int delta) {
     if (delta == 0) {
         return;
     }
+    const int oldYear = viewYear_;
+    const int oldMonth = viewMonth_;
     int totalMonths = viewYear_ * 12 + (viewMonth_ - 1) + delta;
     totalMonths = std::clamp(totalMonths, 1 * 12, 9999 * 12 + 11);
     viewYear_ = totalMonths / 12;
     viewMonth_ = (totalMonths % 12) + 1;
+    ClampSelectionToView(oldYear, oldMonth);
+    StopGlitter();
+    Invalidate();
+}
+
+void CalendarWindow::NavigateYear(int delta) {
+    if (delta == 0) {
+        return;
+    }
+    const int oldYear = viewYear_;
+    const int oldMonth = viewMonth_;
+    viewYear_ = std::clamp(viewYear_ + delta, 1, 9999);
+    ClampSelectionToView(oldYear, oldMonth);
     StopGlitter();
     Invalidate();
 }
@@ -306,7 +334,8 @@ bool CalendarWindow::OnTimerTick(UINT_PTR timerId) {
     return true;
 }
 
-bool CalendarWindow::OnKeyDown(WPARAM virtualKey) {
+bool CalendarWindow::OnKeyDown(WPARAM virtualKey, LPARAM lParam) {
+    const bool isRepeat = (lParam & (static_cast<LPARAM>(1) << 30)) != 0;
     switch (virtualKey) {
         case VK_LEFT:
             NavigateMonth(-1);
@@ -314,12 +343,21 @@ bool CalendarWindow::OnKeyDown(WPARAM virtualKey) {
         case VK_RIGHT:
             NavigateMonth(1);
             return true;
+        case VK_UP:
+            NavigateYear(1);
+            return true;
+        case VK_DOWN:
+            NavigateYear(-1);
+            return true;
+        case VK_SPACE:
         case VK_HOME:
         case 'T':
-            JumpToTodayAndGlitter();
+            if (!isRepeat) {
+                OnPillClick();
+            }
             return true;
         default:
-            return PopupWindow::OnKeyDown(virtualKey);
+            return PopupWindow::OnKeyDown(virtualKey, lParam);
     }
 }
 

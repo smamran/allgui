@@ -181,6 +181,7 @@ impl ApplicationHandler for App {
 
         // Render initial frame immediately so layered surface is populated before/on show.
         self.redraw();
+        window.focus_window();
         window.request_redraw();
     }
 
@@ -206,22 +207,43 @@ impl ApplicationHandler for App {
 
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed {
-                    match event.logical_key {
+                    match &event.logical_key {
                         Key::Named(NamedKey::Escape) => {
                             event_loop.exit();
                         }
                         Key::Named(NamedKey::ArrowLeft) => {
                             self.ui_state.navigate_prev_month();
+                            self.update_cursor_icon();
                             self.request_redraw();
                         }
                         Key::Named(NamedKey::ArrowRight) => {
                             self.ui_state.navigate_next_month();
+                            self.update_cursor_icon();
                             self.request_redraw();
                         }
-                        Key::Named(NamedKey::Home) => {
-                            self.last_frame_time = Instant::now();
-                            self.on_pill_clicked();
+                        Key::Named(NamedKey::ArrowUp) => {
+                            self.ui_state.navigate_year(1);
+                            self.update_cursor_icon();
                             self.request_redraw();
+                        }
+                        Key::Named(NamedKey::ArrowDown) => {
+                            self.ui_state.navigate_year(-1);
+                            self.update_cursor_icon();
+                            self.request_redraw();
+                        }
+                        Key::Named(NamedKey::Space) | Key::Named(NamedKey::Home) => {
+                            if !event.repeat {
+                                self.last_frame_time = Instant::now();
+                                self.on_pill_clicked();
+                                self.request_redraw();
+                            }
+                        }
+                        Key::Character(s) if s.as_str() == " " => {
+                            if !event.repeat {
+                                self.last_frame_time = Instant::now();
+                                self.on_pill_clicked();
+                                self.request_redraw();
+                            }
                         }
                         _ => {}
                     }

@@ -10,10 +10,12 @@ from ctypes import wintypes
 from typing import Callable
 
 from .calendar_model import (
+    clamp_selected_date,
     first_sunday_col_and_days,
     generate_glitter_particles,
     local_today,
     step_month,
+    step_year,
 )
 from .config import PopupConfig
 from .geometry import (
@@ -53,7 +55,13 @@ from .win32 import (
     TME_LEAVE,
     TRACKMOUSEEVENT,
     ULW_ALPHA,
+    VK_DOWN,
     VK_ESCAPE,
+    VK_HOME,
+    VK_LEFT,
+    VK_RIGHT,
+    VK_SPACE,
+    VK_UP,
     WM_CAPTURECHANGED,
     WM_DESTROY,
     WM_DPICHANGED,
@@ -294,6 +302,7 @@ class LayeredPopupWindow:
         if show:
             user32.ShowWindow(hwnd, SW_SHOWNORMAL)
             user32.SetForegroundWindow(hwnd)
+            user32.SetFocus(hwnd)
 
     def _apply_window_icons(self, hwnd: wintypes.HWND) -> None:
         """Create cute 32x32 and 64x64 HICONs via GDI+ and attach them to the window."""
@@ -444,11 +453,18 @@ class LayeredPopupWindow:
         self._sync_anim_timer()
         self.render_and_present()
 
-    def navigate_month(self, delta: int) -> None:
-        """Shift the displayed calendar month by delta, wrapping across years."""
-        new_year, new_month = step_month(self.state.display_year, self.state.display_month, delta)
+    def _apply_view_navigation(self, new_year: int, new_month: int) -> None:
+        old_year = self.state.display_year
+        old_month = self.state.display_month
         self.state.display_year = new_year
         self.state.display_month = new_month
+        self.state.selected_date = clamp_selected_date(
+            self.state.selected_date,
+            old_year,
+            old_month,
+            new_year,
+            new_month,
+        )
         self.state.hovered_day = self._day_at_point(*self._last_cursor_client)
         if self.state.glitter_active and (
             new_year != self.state.today_date.year or new_month != self.state.today_date.month
@@ -456,6 +472,24 @@ class LayeredPopupWindow:
             self.state.glitter_active = False
             self._stop_glitter_anim()
         self.render_and_present()
+
+    def navigate_month(self, delta: int) -> None:
+        """Shift the displayed calendar month by delta, wrapping across years."""
+        new_year, new_month = step_month(self.state.display_year, self.state.display_month, delta)
+        self._apply_view_navigation(new_year, new_month)
+
+    def navigate_year(self, delta: int) -> None:
+        """Shift the displayed calendar year by delta while preserving the displayed month."""
+        new_year, new_month = step_year(self.state.display_year, self.state.display_month, delta)
+        self._apply_view_navigation(new_year, new_month)
+
+    def _activate_pill(self) -> None:
+        if not self.renderer.uses_custom_content:
+            self.jump_to_today()
+        else:
+            self.render_and_present()
+        if self.on_pill_click is not None:
+            self.on_pill_click(self)
 
     def jump_to_today(self) -> None:
         """Jump to the current local month/year, focus today, and trigger the golden glitter burst."""
@@ -601,6 +635,26 @@ class LayeredPopupWindow:
             if wparam == VK_ESCAPE:
                 self.close()
                 return 0
+
+        if msg == WM_KEYDOWN:
+            is_repeat = (lparam & (1 << 30)) != 0
+            if wparam in (VK_SPACE, VK_HOME):
+                if not is_repeat:
+                    self._activate_pill()
+                return 0
+            if not self.renderer.uses_custom_content:
+                if wparam == VK_LEFT:
+                    self.navigate_month(-1)
+                    return 0
+                if wparam == VK_RIGHT:
+                    self.navigate_month(1)
+                    return 0
+                if wparam == VK_UP:
+                    self.navigate_year(1)
+                    return 0
+                if wparam == VK_DOWN:
+                    self.navigate_year(-1)
+                    return 0
 
         if msg == WM_DESTROY:
             self._stop_hover_anim()
@@ -845,12 +899,7 @@ class LayeredPopupWindow:
             self.state.pill_hovered = was_inside
             self._start_hover_anim()
             if was_inside:
-                if not self.renderer.uses_custom_content:
-                    self.jump_to_today()
-                else:
-                    self.render_and_present()
-                if self.on_pill_click is not None:
-                    self.on_pill_click(self)
+                self._activate_pill()
             else:
                 self.render_and_present()
 

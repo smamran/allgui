@@ -94,6 +94,36 @@ export function stepMonth(
   return { year: nextYear, month: nextMonth };
 }
 
+export function stepYear(
+  year: number,
+  month: number,
+  delta: number,
+): { year: number; month: number } {
+  return { year: year + delta, month };
+}
+
+export function syncFocusedDateForNavigation(
+  focusedDate: CalendarDate | null,
+  prevYear: number,
+  prevMonth: number,
+  targetYear: number,
+  targetMonth: number,
+): CalendarDate | null {
+  if (
+    !focusedDate ||
+    focusedDate.year !== prevYear ||
+    focusedDate.month !== prevMonth
+  ) {
+    return focusedDate;
+  }
+  const maxDay = getDaysInMonth(targetYear, targetMonth);
+  return {
+    year: targetYear,
+    month: targetMonth,
+    day: Math.min(focusedDate.day, maxDay),
+  };
+}
+
 export function getDaysInMonth(year: number, month: number): number {
   return new Date(year, month + 1, 0).getDate();
 }

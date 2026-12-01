@@ -4,6 +4,8 @@ import {
   findCellByDay,
   getLocalToday,
   stepMonth,
+  stepYear,
+  syncSelectedDateForNavigation,
 } from './calendar';
 import {
   PopupRenderState,
@@ -203,15 +205,42 @@ function init(): void {
   });
   logoImage.src = WATERMARK_SPEC.src;
 
-  const navigateMonth = (delta: number): void => {
-    const next = stepMonth(state.viewYear, state.viewMonth, delta);
-    state.viewYear = next.year;
-    state.viewMonth = next.month;
+  const applyCalendarView = (
+    nextYear: number,
+    nextMonth: number,
+    syncSelection: boolean
+  ): void => {
+    const prevYear = state.viewYear;
+    const prevMonth = state.viewMonth;
+    if (nextYear === prevYear && nextMonth === prevMonth) {
+      return;
+    }
+    state.viewYear = nextYear;
+    state.viewMonth = nextMonth;
+    if (syncSelection) {
+      state.selectedDate = syncSelectedDateForNavigation(
+        state.selectedDate,
+        prevYear,
+        prevMonth,
+        nextYear,
+        nextMonth
+      );
+    }
     state.today = getLocalToday();
     state.cells = buildMonthCells(state.viewYear, state.viewMonth);
     state.hoveredDay = null;
     state.glitter = null;
     scheduleDraw();
+  };
+
+  const navigateMonth = (delta: number, syncSelection = false): void => {
+    const next = stepMonth(state.viewYear, state.viewMonth, delta);
+    applyCalendarView(next.year, next.month, syncSelection);
+  };
+
+  const navigateYear = (delta: number, syncSelection = false): void => {
+    const next = stepYear(state.viewYear, state.viewMonth, delta);
+    applyCalendarView(next.year, next.month, syncSelection);
   };
 
   const onPillClick = (): void => {
@@ -530,6 +559,33 @@ function init(): void {
     if (e.key === 'Escape') {
       e.preventDefault();
       void window.windowAPI.closeWindow();
+      return;
+    }
+
+    if (e.altKey || e.ctrlKey || e.metaKey) {
+      return;
+    }
+
+    if (e.key === ' ' || e.code === 'Space' || e.key === 'Home') {
+      e.preventDefault();
+      if (!e.repeat) {
+        onPillClick();
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      navigateMonth(-1, true);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      navigateMonth(1, true);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      navigateYear(1, true);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      navigateYear(-1, true);
     }
   });
 

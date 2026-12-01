@@ -98,7 +98,9 @@ pub const fn weekday_of(year: i32, month: u32, day: u32) -> usize {
 
 /// Returns `(year, month)` for the previous month, wrapping `January -> December` of `year - 1`.
 pub const fn prev_month(year: i32, month: u32) -> (i32, u32) {
-    if month <= 1 {
+    if year <= 1 && month <= 1 {
+        (1, 1)
+    } else if month <= 1 {
         (year - 1, 12)
     } else {
         (year, month - 1)
@@ -107,11 +109,18 @@ pub const fn prev_month(year: i32, month: u32) -> (i32, u32) {
 
 /// Returns `(year, month)` for the next month, wrapping `December -> January` of `year + 1`.
 pub const fn next_month(year: i32, month: u32) -> (i32, u32) {
-    if month >= 12 {
+    if year >= 9999 && month >= 12 {
+        (9999, 12)
+    } else if month >= 12 {
         (year + 1, 1)
     } else {
         (year, month + 1)
     }
+}
+
+/// Returns `(year + delta, month)` clamped to `1..=9999`, preserving `month`.
+pub fn step_year(year: i32, month: u32, delta: i32) -> (i32, u32) {
+    (year.saturating_add(delta).clamp(1, 9999), month)
 }
 
 /// Returns the uppercase English name of `month` (`1..=12`).

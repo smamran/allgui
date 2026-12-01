@@ -125,6 +125,7 @@ public class FramelessPopupPanel extends JPanel {
 
         setOpaque(false);
         setBackground(new Color(0, 0, 0, 0));
+        setFocusable(true);
         setPreferredSize(new Dimension(PopupSpec.WINDOW_WIDTH, PopupSpec.WINDOW_HEIGHT));
 
         this.pillHoverTimer = new Timer(PopupSpec.ANIM_FRAME_DELAY_MS, e -> stepPillHoverAnimation());
@@ -154,6 +155,23 @@ public class FramelessPopupPanel extends JPanel {
 
     public MonthlyCalendarController getCalendarController() {
         return calendarController;
+    }
+
+    public boolean isCalendarBodyEnabled() {
+        return calendarBodyEnabled;
+    }
+
+    /**
+     * Performs the same action as clicking the bottom {@code Today} pill button.
+     */
+    public void activatePillAction() {
+        if (calendarBodyEnabled) {
+            calendarController.jumpToTodayWithGlitter();
+        }
+        repaint();
+        if (onPillAction != null) {
+            onPillAction.run();
+        }
     }
 
     public void setOnCloseAction(Runnable onCloseAction) {
@@ -651,14 +669,8 @@ public class FramelessPopupPanel extends JPanel {
 
                 if (releasedTarget == PressTarget.PILL
                         && (pillRestShape.contains(pt) || pillPressedShape.contains(pt))) {
-                    if (calendarBodyEnabled) {
-                        calendarController.jumpToTodayWithGlitter();
-                    }
                     updateHoverState(pt);
-                    repaint();
-                    if (onPillAction != null) {
-                        onPillAction.run();
-                    }
+                    activatePillAction();
                     return;
                 }
 

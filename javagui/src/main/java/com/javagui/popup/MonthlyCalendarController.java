@@ -181,13 +181,30 @@ public final class MonthlyCalendarController {
     }
 
     public void navigatePreviousMonth() {
-        displayedMonth = displayedMonth.minusMonths(1);
-        hoveredDay = -1;
-        stopGlitter();
+        navigateToMonth(displayedMonth.minusMonths(1));
     }
 
     public void navigateNextMonth() {
-        displayedMonth = displayedMonth.plusMonths(1);
+        navigateToMonth(displayedMonth.plusMonths(1));
+    }
+
+    public void navigatePreviousYear() {
+        navigateToMonth(displayedMonth.minusYears(1));
+    }
+
+    public void navigateNextYear() {
+        navigateToMonth(displayedMonth.plusYears(1));
+    }
+
+    private void navigateToMonth(YearMonth targetMonth) {
+        if (targetMonth.getYear() < 1 || targetMonth.getYear() > 9999) {
+            return;
+        }
+        if (focusedDate != null && YearMonth.from(focusedDate).equals(displayedMonth)) {
+            int clampedDay = Math.min(focusedDate.getDayOfMonth(), targetMonth.lengthOfMonth());
+            focusedDate = targetMonth.atDay(clampedDay);
+        }
+        displayedMonth = targetMonth;
         hoveredDay = -1;
         stopGlitter();
     }

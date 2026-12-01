@@ -73,6 +73,13 @@ export function getLocalToday(): CalendarDate {
 }
 
 /**
+ * Returns the number of days in the given (year, month) where month is 0..11.
+ */
+export function getDaysInMonth(year: number, month: number): number {
+  return new Date(year, month + 1, 0).getDate();
+}
+
+/**
  * Steps a (year, month) pair by `delta` months, wrapping cleanly across year boundaries.
  */
 export function stepMonth(
@@ -84,6 +91,43 @@ export function stepMonth(
   const nextYear = Math.floor(totalMonths / 12);
   const nextMonth = ((totalMonths % 12) + 12) % 12;
   return { year: nextYear, month: nextMonth };
+}
+
+/**
+ * Steps a (year, month) pair by `delta` years while keeping the month unchanged.
+ */
+export function stepYear(
+  year: number,
+  month: number,
+  delta: number
+): { year: number; month: number } {
+  return { year: year + delta, month };
+}
+
+/**
+ * Moves a currently active selection in `(prevYear, prevMonth)` to `(targetYear, targetMonth)`,
+ * clamping the day to the last valid day of the target month.
+ */
+export function syncSelectedDateForNavigation(
+  selectedDate: CalendarDate | null,
+  prevYear: number,
+  prevMonth: number,
+  targetYear: number,
+  targetMonth: number
+): CalendarDate | null {
+  if (
+    !selectedDate ||
+    selectedDate.year !== prevYear ||
+    selectedDate.month !== prevMonth
+  ) {
+    return selectedDate;
+  }
+  const maxDay = getDaysInMonth(targetYear, targetMonth);
+  return {
+    year: targetYear,
+    month: targetMonth,
+    day: Math.min(selectedDate.day, maxDay),
+  };
 }
 
 /**

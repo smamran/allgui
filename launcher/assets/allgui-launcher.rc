@@ -15,8 +15,8 @@ BEGIN
         BEGIN
             VALUE "FileDescription", "allgui Launcher - Unified Desktop Launcher"
             VALUE "FileVersion", "1.0.0.0"
-            VALUE "InternalName", "allgui-launcher"
-            VALUE "OriginalFilename", "allgui-launcher.exe"
+            VALUE "InternalName", "allgui"
+            VALUE "OriginalFilename", "allgui.exe"
             VALUE "ProductName", "allgui Launcher"
             VALUE "ProductVersion", "1.0.0.0"
         END

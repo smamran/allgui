@@ -153,9 +153,33 @@ public sealed partial class CalendarView : Grid
 
         int nextYear = totalMonths / 12;
         int nextMonth = (totalMonths % 12) + 1;
+        NavigateToMonthYear(nextYear, nextMonth);
+    }
+
+    public void NavigateYear(int deltaYears)
+    {
+        int nextYear = Math.Clamp(DisplayYear + deltaYears, 1, 9999);
+        NavigateToMonthYear(nextYear, DisplayMonth);
+    }
+
+    private void NavigateToMonthYear(int nextYear, int nextMonth)
+    {
+        if (nextYear < 1 || nextYear > 9999 || nextMonth < 1 || nextMonth > 12)
+        {
+            return;
+        }
+
         if (nextYear == DisplayYear && nextMonth == DisplayMonth)
         {
             return;
+        }
+
+        if (_selectedDate.HasValue
+            && _selectedDate.Value.Year == DisplayYear
+            && _selectedDate.Value.Month == DisplayMonth)
+        {
+            int clampedDay = Math.Min(_selectedDate.Value.Day, DateTime.DaysInMonth(nextYear, nextMonth));
+            _selectedDate = new DateOnly(nextYear, nextMonth, clampedDay);
         }
 
         StopAndClearGlitter();
@@ -293,6 +317,7 @@ public sealed partial class CalendarView : Grid
                     BorderThickness = new Thickness(0),
                     Background = TransparentBrush,
                     IsTabStop = false,
+                    AllowFocusOnInteraction = false,
                     Content = buttonContent,
                     Template = CreatePlainButtonTemplate()
                 };

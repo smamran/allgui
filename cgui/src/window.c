@@ -43,6 +43,30 @@ static void triggerGlitterBurst(CguiWindow *win) {
     SetTimer(s->hwnd, TIMER_GLITTER, TIMER_INTERVAL_MS, NULL);
 }
 
+static void activateTodayAction(CguiWindow *win) {
+    if (!win) return;
+    CguiState *s = &win->state;
+    CguiCalendar_JumpToToday(s);
+    triggerGlitterBurst(win);
+    if (s->onPillClick) {
+        s->onPillClick(s);
+    }
+}
+
+static void navigateViewMonth(CguiWindow *win, int delta) {
+    if (!win) return;
+    stopGlitterAnimation(win);
+    CguiCalendar_StepMonth(&win->state, delta);
+    RenderPopupFrame(&win->surface, &win->state);
+}
+
+static void navigateViewYear(CguiWindow *win, int delta) {
+    if (!win) return;
+    stopGlitterAnimation(win);
+    CguiCalendar_StepYear(&win->state, delta);
+    RenderPopupFrame(&win->surface, &win->state);
+}
+
 static bool updateHoverAtPoint(CguiWindow *win, int px, int py) {
     CguiState *s = &win->state;
     int hitContentId = -1;
@@ -355,11 +379,7 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             s->pillPressed = false;
             ReleaseCapture();
             if (inside) {
-                CguiCalendar_JumpToToday(s);
-                triggerGlitterBurst(win);
-                if (s->onPillClick) {
-                    s->onPillClick(s);
-                }
+                activateTodayAction(win);
             }
             updateHoverAtPoint(win, px, py);
             RenderPopupFrame(&win->surface, s);
@@ -426,9 +446,33 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     }
 
     case WM_KEYDOWN: {
-        if (wParam == VK_ESCAPE) {
+        if (!win) break;
+        bool isRepeat = ((lParam & ((LPARAM)1 << 30)) != 0);
+        switch (wParam) {
+        case VK_ESCAPE:
             DestroyWindow(hwnd);
             return 0;
+        case VK_SPACE:
+        case VK_HOME:
+            if (!isRepeat) {
+                activateTodayAction(win);
+                RenderPopupFrame(&win->surface, &win->state);
+            }
+            return 0;
+        case VK_LEFT:
+            navigateViewMonth(win, -1);
+            return 0;
+        case VK_RIGHT:
+            navigateViewMonth(win, 1);
+            return 0;
+        case VK_UP:
+            navigateViewYear(win, 1);
+            return 0;
+        case VK_DOWN:
+            navigateViewYear(win, -1);
+            return 0;
+        default:
+            break;
         }
         break;
     }
@@ -549,6 +593,10 @@ bool CguiWindow_Create(
 
     RenderPopupFrame(&win->surface, &win->state);
     ShowWindow(hwnd, nCmdShow);
+    if (nCmdShow != SW_HIDE) {
+        SetForegroundWindow(hwnd);
+        SetFocus(hwnd);
+    }
     UpdateWindow(hwnd);
     return true;
 }

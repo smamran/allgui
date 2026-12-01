@@ -66,8 +66,29 @@ def local_today() -> datetime.date:
 def step_month(year: int, month: int, delta: int) -> tuple[int, int]:
     """Advance (year, month) by delta months, wrapping cleanly across years."""
     total = year * 12 + (month - 1) + delta
+    total = max(12, min(9999 * 12 + 11, total))
     new_year, zero_month = divmod(total, 12)
     return new_year, zero_month + 1
+
+
+def step_year(year: int, month: int, delta: int) -> tuple[int, int]:
+    """Advance (year, month) by delta years while preserving the displayed month."""
+    new_year = max(1, min(9999, year + delta))
+    return new_year, month
+
+
+def clamp_selected_date(
+    selected: datetime.date | None,
+    old_year: int,
+    old_month: int,
+    new_year: int,
+    new_month: int,
+) -> datetime.date | None:
+    """Move selected date into (new_year, new_month), clamping day to month length."""
+    if selected is None or selected.year != old_year or selected.month != old_month:
+        return selected
+    _, days_in_target = first_sunday_col_and_days(new_year, new_month)
+    return datetime.date(new_year, new_month, min(selected.day, days_in_target))
 
 
 def first_sunday_col_and_days(year: int, month: int) -> tuple[int, int]:

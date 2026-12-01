@@ -113,6 +113,10 @@ bool PopupWindow::Create(HINSTANCE instance, int cmdShow) {
 void PopupWindow::Show(int cmdShow) {
     if (hwnd_) {
         ShowWindow(hwnd_, cmdShow);
+        if (cmdShow != SW_HIDE) {
+            SetForegroundWindow(hwnd_);
+            SetFocus(hwnd_);
+        }
     }
 }
 
@@ -163,7 +167,7 @@ bool PopupWindow::OnTimerTick(UINT_PTR /*timerId*/) {
     return false;
 }
 
-bool PopupWindow::OnKeyDown(WPARAM virtualKey) {
+bool PopupWindow::OnKeyDown(WPARAM virtualKey, LPARAM /*lParam*/) {
     if (virtualKey == VK_ESCAPE) {
         Close();
         return true;
@@ -221,7 +225,7 @@ LRESULT PopupWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_KEYDOWN:
-            if (OnKeyDown(wParam)) {
+            if (OnKeyDown(wParam, lParam)) {
                 return 0;
             }
             break;

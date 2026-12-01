@@ -6,11 +6,13 @@ from .calendar_model import (
     CalendarCell,
     GlitterParticle,
     build_month_grid,
+    clamp_selected_date,
     find_day_cell,
     generate_glitter_particles,
     glitter_envelope,
     local_today,
     step_month,
+    step_year,
 )
 from .config import PopupConfig, PopupLayout, PopupTheme, argb, hex_argb, lerp_argb, premultiply_rgba
 from .geometry import (
@@ -69,6 +71,7 @@ __all__ = [
     "body_rect",
     "build_month_grid",
     "card_rect",
+    "clamp_selected_date",
     "close_rect",
     "content_rect",
     "day_cell_rect",
@@ -97,6 +100,7 @@ __all__ = [
     "render_cute_icon_surface",
     "run_popup",
     "step_month",
+    "step_year",
     "watermark_rect",
     "weekday_cell_rect",
     "write_ico_file",

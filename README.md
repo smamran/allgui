@@ -6,7 +6,7 @@ Each implementation renders a `492 × 622` px transparent surface containing a `
 
 ## Preview
 
-### Unified Launcher (`allgui-launcher`)
+### Unified Launcher (`allgui.exe`)
 
 ![allgui Launcher](launcher/assets/allgui.png)
 
@@ -41,7 +41,7 @@ A lightweight, pure-Rust desktop launcher (`eframe`/`egui` + `windows-sys`) live
 Prerequisites: Rust toolchain (`rustc` + `cargo`) on Windows 10/11 (with Windows SDK `rc.exe` to embed the `.exe` icon).
 
 ```powershell
-# Build release binary (launcher/target/release/allgui-launcher.exe) and create ./allgui Launcher.lnk
+# Build release binary (launcher/target/release/allgui.exe) and create ./allgui Launcher.lnk
 powershell -NoProfile -ExecutionPolicy Bypass -File .\launcher\scripts\build-release.ps1
 ```
 
@@ -54,7 +54,15 @@ cargo build --release
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\create-root-shortcut.ps1
 ```
 
-Once built, double-click **`allgui Launcher.lnk`** in the repository root (ignored by `.gitignore`) or run `.\launcher\target\release\allgui-launcher.exe`.
+Once built, double-click **`allgui Launcher.lnk`** in the repository root (ignored by `.gitignore`) or run `.\launcher\target\release\allgui.exe`.
+
+### Building a Portable Release (`build-portable-release.bat`)
+
+Run `build-portable-release.bat` in the repository root to check installed SDKs, generate `build.html`, and build a self-contained `allgui-release/` folder (`allgui.exe` + `apps/apps.json` + `apps/<id>/`):
+
+- Supports `--check` (SDK check + `build.html` only), `--remaining` (incremental build of missing/new apps), `--rebuild-all` (clean rebuild), and `--yes` (non-interactive).
+- Only GUIs whose SDKs are present and that build successfully are included in `allgui-release\apps\apps.json`.
+- To add a new GUI stack (e.g., `flutter`, `react-native`): add its folder, append an entry in `launcher/apps.json`, and either add a `:pack_<id>` subroutine in `build-portable-release.bat` or place a `pack-portable.bat` / `pack-portable.ps1` hook in the app's directory.
 
 ### Launcher Capabilities
 
@@ -62,7 +70,7 @@ Once built, double-click **`allgui Launcher.lnk`** in the repository root (ignor
 - **One-Click Build & Launch**: Build individual apps, **Build All Missing**, **Rebuild All**, or **Build & Run** unbuilt apps with live ANSI-clean `stdout`/`stderr` log streaming.
 - **Clean Process Tree Termination**: Binds spawned processes to Windows Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) so **Stop**, **Stop All**, or closing the launcher cleanly terminates multi-process apps (Electron, WebView2/Tauri, .NET).
 - **Side-by-Side Tiling & Live Metrics**: **Tile Windows** arranges all running `492 × 622` popups across the primary monitor work area while displaying live process-tree memory (`WorkingSetSize`) and first-window startup latency.
-- **Keyboard Shortcuts**: Navigate the GUI list with `Up` / `Down`, press `R` to run (launch) the selected app, `Ctrl+F` to focus the filter search box, `Esc` to clear/unfocus, and `?` or `F1` (or the header `?` button) to open the keyboard shortcuts help popup.
+- **Keyboard Shortcuts**: Navigate the GUI list with `Up` / `Down`, press `R` or `Enter` (or double-click a row) to run/build-and-run the selected app, `B` to build/rebuild it, `Ctrl+F` to focus the filter search box, `Esc` to clear/unfocus, and `?` or `F1` (or the header `?` button) to open the keyboard shortcuts help popup.
 
 ## Repository Layout
 

@@ -208,7 +208,42 @@ public class CalendarPopupForm : Form
             return true;
         }
 
+        switch (keyData)
+        {
+            case Keys.Left:
+                NavigateMonth(-1);
+                return true;
+
+            case Keys.Right:
+                NavigateMonth(1);
+                return true;
+
+            case Keys.Up:
+                NavigateYear(1);
+                return true;
+
+            case Keys.Down:
+                NavigateYear(-1);
+                return true;
+
+            case Keys.Space:
+            case Keys.Home:
+                if (!IsRepeatKeyMessage(msg))
+                {
+                    OnActionButtonClicked(EventArgs.Empty);
+                }
+                return true;
+        }
+
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    private static bool IsRepeatKeyMessage(Message msg)
+    {
+        if (msg.Msg is not (NativeMethods.WM_KEYDOWN or NativeMethods.WM_SYSKEYDOWN))
+            return false;
+
+        return (msg.LParam.ToInt64() & 0x40000000L) != 0;
     }
 
     protected virtual void PaintContent(Graphics g, RectangleF contentRect)
@@ -1108,9 +1143,35 @@ public class CalendarPopupForm : Form
     private void NavigateMonth(int delta)
     {
         int totalMonths = (_displayYear * 12 + (_displayMonth - 1)) + delta;
-        totalMonths = Math.Clamp(totalMonths, 0, 9999 * 12 - 1);
-        _displayYear = totalMonths / 12;
-        _displayMonth = (totalMonths % 12) + 1;
+        const int minMonths = 1 * 12;
+        const int maxMonths = 9999 * 12 + 11;
+        totalMonths = Math.Clamp(totalMonths, minMonths, maxMonths);
+        NavigateToMonthYear(totalMonths / 12, (totalMonths % 12) + 1);
+    }
+
+    private void NavigateYear(int deltaYears)
+    {
+        int targetYear = Math.Clamp(_displayYear + deltaYears, 1, 9999);
+        NavigateToMonthYear(targetYear, _displayMonth);
+    }
+
+    private void NavigateToMonthYear(int targetYear, int targetMonth)
+    {
+        if (targetYear < 1 || targetYear > 9999 || targetMonth < 1 || targetMonth > 12)
+            return;
+
+        if (targetYear == _displayYear && targetMonth == _displayMonth)
+            return;
+
+        if (_selectedDate.Year == _displayYear && _selectedDate.Month == _displayMonth)
+        {
+            int clampedDay = Math.Min(_selectedDate.Day, DateTime.DaysInMonth(targetYear, targetMonth));
+            _selectedDate = new DateOnly(targetYear, targetMonth, clampedDay);
+            _isTodayFocused = _selectedDate == DateOnly.FromDateTime(DateTime.Today);
+        }
+
+        _displayYear = targetYear;
+        _displayMonth = targetMonth;
         _hoveredDay = 0;
         _pressedDay = 0;
         _isGlitterActive = false;
