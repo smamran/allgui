@@ -213,17 +213,19 @@ export function mountPopup(
     };
   };
 
+  let currentCursor = "";
   const updateCursor = (target: HitTarget): void => {
-    if (
+    const nextCursor =
       target === "close" ||
       target === "prevMonth" ||
       target === "nextMonth" ||
       target === "pill" ||
       target === "content"
-    ) {
-      canvas.style.cursor = "pointer";
-    } else {
-      canvas.style.cursor = "default";
+        ? "pointer"
+        : "default";
+    if (nextCursor !== currentCursor) {
+      currentCursor = nextCursor;
+      canvas.style.cursor = nextCursor;
     }
   };
 

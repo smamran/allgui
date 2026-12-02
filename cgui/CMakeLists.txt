@@ -35,6 +35,7 @@ target_link_libraries(cgui PRIVATE
     gdi32
     gdiplus
     ole32
+    winmm
 )
 
 if(MSVC)

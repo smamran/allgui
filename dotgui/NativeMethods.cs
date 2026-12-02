@@ -34,8 +34,9 @@ namespace DotGui
         public const uint SWP_NOZORDER = 0x0004;
         public const uint SWP_NOACTIVATE = 0x0010;
 
-        // TrackMouseEvent flags
+        // TrackMouseEvent / PeekMessage flags
         public const uint TME_LEAVE = 0x00000002;
+        public const uint PM_NOREMOVE = 0x0000;
 
         // Window messages
         public const int WM_ERASEBKGND = 0x0014;
@@ -49,6 +50,10 @@ namespace DotGui
 
         // Virtual keys
         public const int VK_ESCAPE = 0x1B;
+        public const int VK_LEFT = 0x25;
+        public const int VK_UP = 0x26;
+        public const int VK_RIGHT = 0x27;
+        public const int VK_DOWN = 0x28;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct POINT
@@ -124,6 +129,17 @@ namespace DotGui
             public uint dwFlags;
             public IntPtr hwndTrack;
             public uint dwHoverTime;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MSG
+        {
+            public IntPtr hwnd;
+            public uint message;
+            public IntPtr wParam;
+            public IntPtr lParam;
+            public uint time;
+            public POINT pt;
         }
 
         [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
@@ -210,5 +226,20 @@ namespace DotGui
         [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT lpEventTrack);
+
+        [DllImport("user32.dll", EntryPoint = "PeekMessageW", ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool PeekMessage(
+            out MSG lpMsg,
+            IntPtr hWnd,
+            uint wMsgFilterMin,
+            uint wMsgFilterMax,
+            uint wRemoveMsg);
+
+        [DllImport("winmm.dll", ExactSpelling = true)]
+        public static extern uint timeBeginPeriod(uint uPeriod);
+
+        [DllImport("winmm.dll", ExactSpelling = true)]
+        public static extern uint timeEndPeriod(uint uPeriod);
     }
 }

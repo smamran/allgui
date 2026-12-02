@@ -39,6 +39,12 @@ const (
 
 var weekdayNames = [gridCols]string{"SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"}
 
+var dayLabels = [32]string{
+	"", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10",
+	"11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
+	"21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
+}
+
 var (
 	colorSunday   = gfx.Hex(0xF87171)
 	colorWeekday  = gfx.Hex(0x98A0B3)
@@ -379,6 +385,12 @@ func (c *Calendar) Hooks() popup.ContentHooks {
 		PaintContent: func(canvas *gfx.Canvas, contentRect gfx.Rect, _ popup.RenderState) {
 			c.Paint(canvas, contentRect)
 		},
+		PaintStaticContent: func(canvas *gfx.Canvas, contentRect gfx.Rect) {
+			c.PaintStatic(canvas, contentRect)
+		},
+		PaintDynamicContent: func(canvas *gfx.Canvas, contentRect gfx.Rect, _ popup.RenderState) {
+			c.PaintDynamic(canvas, contentRect)
+		},
 		HitTestContent: func(x, y float64, contentRect gfx.Rect) bool {
 			return c.dayAt(x, y, contentRect) > 0
 		},
@@ -417,6 +429,12 @@ func (c *Calendar) Hooks() popup.ContentHooks {
 
 // Paint renders the faded logo watermark, weekday header, monthly day grid, and any active glitter burst.
 func (c *Calendar) Paint(canvas *gfx.Canvas, contentRect gfx.Rect) {
+	c.PaintStatic(canvas, contentRect)
+	c.PaintDynamic(canvas, contentRect)
+}
+
+// PaintStatic renders the unchanging calendar backdrop layers (watermark, weekday header, divider) once per DPI.
+func (c *Calendar) PaintStatic(canvas *gfx.Canvas, contentRect gfx.Rect) {
 	scale := canvas.EffectiveScale()
 	targetDPI := uint32(math.Round(96.0 * scale))
 	if targetDPI > 0 && targetDPI != c.dpi {
@@ -452,6 +470,15 @@ func (c *Calendar) Paint(canvas *gfx.Canvas, contentRect gfx.Rect) {
 		1.0,
 		gfx.Solid(gfx.RGBA(255, 255, 255, 16)),
 	)
+}
+
+// PaintDynamic renders only the per-frame dynamic calendar cells and glitter effects.
+func (c *Calendar) PaintDynamic(canvas *gfx.Canvas, contentRect gfx.Rect) {
+	scale := canvas.EffectiveScale()
+	targetDPI := uint32(math.Round(96.0 * scale))
+	if targetDPI > 0 && targetDPI != c.dpi {
+		_ = c.SetDPI(targetDPI)
+	}
 
 	// 3. Day grid (1..daysInMonth).
 	now := c.nowFunc().Local()
@@ -461,13 +488,24 @@ func (c *Calendar) Paint(canvas *gfx.Canvas, contentRect gfx.Rect) {
 	days := DaysInMonth(c.viewYear, c.viewMonth)
 	firstWeekday := int(time.Date(c.viewYear, c.viewMonth, 1, 0, 0, 0, 0, time.Local).Weekday())
 	pillRadii := gfx.UniformRadii(cellPillRadius)
+	colW := contentRect.W / float64(gridCols)
+	rowH := (gridBottom - gridTop) / float64(gridRows)
 
 	var todayPill gfx.Rect
 	var hasTodayPill bool
 
 	for day := 1; day <= days; day++ {
-		_, pill, _ := c.CellRect(day, contentRect)
-		col := (firstWeekday + day - 1) % gridCols
+		slot := firstWeekday + (day - 1)
+		row := slot / gridCols
+		col := slot % gridCols
+		cellX := contentRect.X + float64(col)*colW
+		cellY := gridTop + float64(row)*rowH
+		pill := gfx.Rect{
+			X: cellX + colW*0.5 - cellPillSize*0.5,
+			Y: cellY + rowH*0.5 - cellPillSize*0.5,
+			W: cellPillSize,
+			H: cellPillSize,
+		}
 
 		isToday := isCurrentMonth && day == todayDay
 		isSelected := c.selectedYear == c.viewYear && c.selectedMonth == c.viewMonth && c.selectedDay == day
@@ -532,7 +570,7 @@ func (c *Calendar) Paint(canvas *gfx.Canvas, contentRect gfx.Rect) {
 		} else if col == 0 {
 			txtColor = colorSunday
 		}
-		canvas.DrawTextCentered(pill, c.dayFont, fmt.Sprintf("%d", day), txtColor)
+		canvas.DrawTextCentered(pill, c.dayFont, dayLabels[day], txtColor)
 	}
 
 	// 4. Twinkling 4-point star sparkles and gold dust motes over today's cell.

@@ -29,15 +29,6 @@ const wchar_t* WeekdayName(int col) {
     return kDays[std::clamp(col, 0, 6)];
 }
 
-std::unique_ptr<Gdiplus::Font> CreateUiFont(const wchar_t* preferred, const wchar_t* fallback, float sizePt, int style) {
-    Gdiplus::FontFamily famPreferred(preferred);
-    if (famPreferred.GetLastStatus() == Gdiplus::Ok) {
-        return std::make_unique<Gdiplus::Font>(&famPreferred, sizePt, style, Gdiplus::UnitPoint);
-    }
-    Gdiplus::FontFamily famFallback(fallback);
-    return std::make_unique<Gdiplus::Font>(&famFallback, sizePt, style, Gdiplus::UnitPoint);
-}
-
 void AddFourPointStarPath(Gdiplus::GraphicsPath& path, float cx, float cy, float outerR, float innerR, float rotationRad) {
     Gdiplus::PointF pts[8]{};
     for (int i = 0; i < 8; ++i) {
@@ -73,7 +64,9 @@ CalendarWindow::CalendarWindow(PopupConfig config)
     selectedDay_ = today;
 }
 
-CalendarWindow::~CalendarWindow() = default;
+CalendarWindow::~CalendarWindow() {
+    DestroyCalendarResources();
+}
 
 YearMonthDay CalendarWindow::QueryLocalToday() {
     SYSTEMTIME st{};
@@ -162,7 +155,7 @@ void CalendarWindow::ClampSelectionToView(int oldYear, int oldMonth) {
     }
 }
 
-void CalendarWindow::NavigateMonth(int delta) {
+void CalendarWindow::NavigateMonth(int delta, bool coalesce) {
     if (delta == 0) {
         return;
     }
@@ -174,10 +167,12 @@ void CalendarWindow::NavigateMonth(int delta) {
     viewMonth_ = (totalMonths % 12) + 1;
     ClampSelectionToView(oldYear, oldMonth);
     StopGlitter();
-    Invalidate();
+    if (!coalesce || !HasQueuedNavKey()) {
+        Invalidate();
+    }
 }
 
-void CalendarWindow::NavigateYear(int delta) {
+void CalendarWindow::NavigateYear(int delta, bool coalesce) {
     if (delta == 0) {
         return;
     }
@@ -186,7 +181,9 @@ void CalendarWindow::NavigateYear(int delta) {
     viewYear_ = std::clamp(viewYear_ + delta, 1, 9999);
     ClampSelectionToView(oldYear, oldMonth);
     StopGlitter();
-    Invalidate();
+    if (!coalesce || !HasQueuedNavKey()) {
+        Invalidate();
+    }
 }
 
 void CalendarWindow::JumpToTodayAndGlitter() {
@@ -200,19 +197,136 @@ void CalendarWindow::JumpToTodayAndGlitter() {
     glitterProgress_ = 0.0f;
     glitterStartTick_ = GetTickCount64();
 
-    if (Handle()) {
-        SetTimer(Handle(), kGlitterTimerId, 16, nullptr);
-    }
+    SyncAnimationTimer();
     Invalidate();
 }
 
 void CalendarWindow::OnWindowCreated() {
+    EnsureCalendarResources();
     LoadLogoWatermark();
+    InvalidateStaticLayer();
 }
 
 void CalendarWindow::OnWindowDestroy() {
-    StopGlitter();
+    glitterActive_ = false;
+    glitterProgress_ = 0.0f;
+    DestroyCalendarResources();
+}
+
+void CalendarWindow::EnsureCalendarResources() {
+    if (dayLightBrush_) {
+        return;
+    }
+
+    segoeFamily_ = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI");
+    segoeSemiFamily_ = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI Semibold");
+    fallbackFamily_ = std::make_unique<Gdiplus::FontFamily>(L"Arial");
+
+    const Gdiplus::FontFamily* baseFam = (segoeFamily_ && segoeFamily_->GetLastStatus() == Gdiplus::Ok)
+        ? segoeFamily_.get()
+        : fallbackFamily_.get();
+    const bool hasSemi = (segoeSemiFamily_ && segoeSemiFamily_->GetLastStatus() == Gdiplus::Ok);
+    const Gdiplus::FontFamily* semiFam = hasSemi ? segoeSemiFamily_.get() : baseFam;
+    const int semiStyle = hasSemi ? Gdiplus::FontStyleRegular : Gdiplus::FontStyleBold;
+
+    if (baseFam) {
+        monthFont_ = std::make_unique<Gdiplus::Font>(baseFam, 14.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
+        yearFont_ = std::make_unique<Gdiplus::Font>(baseFam, 17.5f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
+        dayBoldFont_ = std::make_unique<Gdiplus::Font>(baseFam, 11.2f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
+    }
+    if (semiFam) {
+        weekdayFont_ = std::make_unique<Gdiplus::Font>(semiFam, 8.5f, semiStyle, Gdiplus::UnitPoint);
+        dayNormalFont_ = std::make_unique<Gdiplus::Font>(semiFam, 11.0f, semiStyle, Gdiplus::UnitPoint);
+    }
+
+    fmtCenter_ = std::make_unique<Gdiplus::StringFormat>();
+    fmtCenter_->SetAlignment(Gdiplus::StringAlignmentCenter);
+    fmtCenter_->SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    fmtCenter_->SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+    fmtFarCenter_ = std::make_unique<Gdiplus::StringFormat>();
+    fmtFarCenter_->SetAlignment(Gdiplus::StringAlignmentFar);
+    fmtFarCenter_->SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    fmtFarCenter_->SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+    headerShadowBrush_ = std::make_unique<Gdiplus::SolidBrush>(Gdiplus::Color(75, 0, 0, 0));
+    headerTextBrush_ = std::make_unique<Gdiplus::SolidBrush>(Gdiplus::Color(250, 255, 255, 255));
+    sunBrush_ = std::make_unique<Gdiplus::SolidBrush>(Gdiplus::Color(255, 0xF8, 0x71, 0x71));
+    slateBrush_ = std::make_unique<Gdiplus::SolidBrush>(Gdiplus::Color(255, 0x98, 0xA0, 0xB3));
+    dayLightBrush_ = std::make_unique<Gdiplus::SolidBrush>(Gdiplus::Color(255, 0xF1, 0xF4, 0xF9));
+    weekdayDividerPen_ = std::make_unique<Gdiplus::Pen>(Gdiplus::Color(16, 255, 255, 255), 1.0f);
+
+    dynBrush_ = std::make_unique<Gdiplus::SolidBrush>(Gdiplus::Color(255, 255, 255, 255));
+    dynPen_ = std::make_unique<Gdiplus::Pen>(Gdiplus::Color(255, 255, 255, 255), 1.0f);
+    reusablePath_ = std::make_unique<Gdiplus::GraphicsPath>();
+    glitterAlphaAttrs_ = std::make_unique<Gdiplus::ImageAttributes>();
+
+    BuildGlitterGlowSprite();
+}
+
+void CalendarWindow::DestroyCalendarResources() {
     logoBitmap_.reset();
+    glitterGlowBitmap_.reset();
+    glitterAlphaAttrs_.reset();
+
+    monthFont_.reset();
+    yearFont_.reset();
+    weekdayFont_.reset();
+    dayNormalFont_.reset();
+    dayBoldFont_.reset();
+
+    segoeFamily_.reset();
+    segoeSemiFamily_.reset();
+    fallbackFamily_.reset();
+
+    fmtCenter_.reset();
+    fmtFarCenter_.reset();
+
+    headerShadowBrush_.reset();
+    headerTextBrush_.reset();
+    sunBrush_.reset();
+    slateBrush_.reset();
+    dayLightBrush_.reset();
+    weekdayDividerPen_.reset();
+    dynBrush_.reset();
+    dynPen_.reset();
+    reusablePath_.reset();
+}
+
+void CalendarWindow::BuildGlitterGlowSprite() {
+    glitterGlowBitmap_.reset();
+    auto bmp = std::make_unique<Gdiplus::Bitmap>(kGlowSpriteSize, kGlowSpriteSize, PixelFormat32bppPARGB);
+    if (!bmp || bmp->GetLastStatus() != Gdiplus::Ok) {
+        return;
+    }
+    bmp->SetResolution(96.0f, 96.0f);
+
+    std::unique_ptr<Gdiplus::Graphics> sg(Gdiplus::Graphics::FromImage(bmp.get()));
+    if (!sg || sg->GetLastStatus() != Gdiplus::Ok) {
+        return;
+    }
+    sg->Clear(Gdiplus::Color(0, 0, 0, 0));
+    sg->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    sg->SetCompositingMode(Gdiplus::CompositingModeSourceOver);
+    sg->SetCompositingQuality(Gdiplus::CompositingQualityHighSpeed);
+
+    const float size = static_cast<float>(kGlowSpriteSize);
+    Gdiplus::GraphicsPath glowPath;
+    glowPath.AddEllipse(0.0f, 0.0f, size, size);
+
+    Gdiplus::PathGradientBrush glowBrush(&glowPath);
+    glowBrush.SetCenterPoint(Gdiplus::PointF(size * 0.5f, size * 0.5f));
+    const Gdiplus::Color colors[3] = {
+        Gdiplus::Color(0, 0xFF, 0xC1, 0x07),
+        Gdiplus::Color(115, 0xFF, 0xE2, 0x4D),
+        Gdiplus::Color(255, 0xFF, 0xF8, 0xDC)
+    };
+    const Gdiplus::REAL positions[3] = {0.0f, 0.55f, 1.0f};
+    glowBrush.SetInterpolationColors(colors, positions, 3);
+    sg->FillPath(&glowBrush, &glowPath);
+    sg->Flush(Gdiplus::FlushIntentionSync);
+
+    glitterGlowBitmap_ = std::move(bmp);
 }
 
 void CalendarWindow::LoadLogoWatermark() {
@@ -265,17 +379,61 @@ void CalendarWindow::LoadLogoWatermark() {
         return;
     }
 
-    // Materialize into an independent 32bppPARGB bitmap so rendering never touches the stream.
-    const int w = static_cast<int>(decoded->GetWidth());
-    const int h = static_cast<int>(decoded->GetHeight());
-    auto cached = std::make_unique<Gdiplus::Bitmap>(w, h, PixelFormat32bppPARGB);
-    if (cached->GetLastStatus() != Gdiplus::Ok) {
+    // Pre-scale and pre-fade (0.12 alpha) into a cached 32bppPARGB bitmap once at startup.
+    constexpr float kWatermarkCenterX = 246.0f;
+    constexpr float kWatermarkCenterY = 335.0f;
+    constexpr float kTargetBox = 180.0f;
+    constexpr float kWatermarkAlpha = 0.12f;
+
+    const float srcW = static_cast<float>(decoded->GetWidth());
+    const float srcH = static_cast<float>(decoded->GetHeight());
+    const float scale = std::min(kTargetBox / srcW, kTargetBox / srcH);
+    const float drawW = srcW * scale;
+    const float drawH = srcH * scale;
+    const int bmpW = std::max(1, static_cast<int>(std::ceil(drawW)));
+    const int bmpH = std::max(1, static_cast<int>(std::ceil(drawH)));
+
+    auto baked = std::make_unique<Gdiplus::Bitmap>(bmpW, bmpH, PixelFormat32bppPARGB);
+    if (baked->GetLastStatus() != Gdiplus::Ok) {
         return;
     }
-    Gdiplus::Graphics g(cached.get());
+    baked->SetResolution(96.0f, 96.0f);
+
+    Gdiplus::Graphics g(baked.get());
+    g.Clear(Gdiplus::Color(0, 0, 0, 0));
     g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-    g.DrawImage(decoded.get(), 0, 0, w, h);
-    logoBitmap_ = std::move(cached);
+    g.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
+    g.SetCompositingQuality(Gdiplus::CompositingQualityHighQuality);
+
+    Gdiplus::ColorMatrix matrix = {
+        1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, kWatermarkAlpha, 0.0f,
+        0.0f, 0.0f, 0.0f, 0.0f, 1.0f
+    };
+    Gdiplus::ImageAttributes attrs;
+    attrs.SetColorMatrix(&matrix, Gdiplus::ColorMatrixFlagsDefault, Gdiplus::ColorAdjustTypeBitmap);
+
+    g.DrawImage(
+        decoded.get(),
+        Gdiplus::RectF(0.0f, 0.0f, drawW, drawH),
+        0.0f,
+        0.0f,
+        srcW,
+        srcH,
+        Gdiplus::UnitPixel,
+        &attrs
+    );
+    g.Flush(Gdiplus::FlushIntentionSync);
+
+    logoDrawRect_ = Gdiplus::RectF(
+        kWatermarkCenterX - drawW * 0.5f,
+        kWatermarkCenterY - drawH * 0.5f,
+        drawW,
+        drawH
+    );
+    logoBitmap_ = std::move(baked);
 }
 
 void CalendarWindow::InitGlitterParticles() {
@@ -300,37 +458,31 @@ void CalendarWindow::InitGlitterParticles() {
 }
 
 void CalendarWindow::StopGlitter() {
-    if (glitterActive_ && Handle()) {
-        KillTimer(Handle(), kGlitterTimerId);
-    }
     glitterActive_ = false;
     glitterProgress_ = 0.0f;
+    SyncAnimationTimer();
 }
 
-bool CalendarWindow::OnTimerTick(UINT_PTR timerId) {
-    if (timerId != kGlitterTimerId) {
+bool CalendarWindow::OnAnimationActive() const {
+    return glitterActive_;
+}
+
+bool CalendarWindow::OnAnimationTick(ULONGLONG nowTick) {
+    if (!glitterActive_) {
         return false;
     }
-    if (!glitterActive_) {
-        if (Handle()) {
-            KillTimer(Handle(), kGlitterTimerId);
-        }
-        return true;
-    }
 
-    const double elapsed = static_cast<double>(GetTickCount64() - glitterStartTick_);
+    const double elapsed = (nowTick >= glitterStartTick_)
+        ? static_cast<double>(nowTick - glitterStartTick_)
+        : 0.0;
     const double progress = std::clamp(elapsed / kGlitterDurationMs, 0.0, 1.0);
     glitterProgress_ = static_cast<float>(progress);
 
     if (progress >= 1.0) {
         glitterActive_ = false;
         glitterProgress_ = 0.0f;
-        if (Handle()) {
-            KillTimer(Handle(), kGlitterTimerId);
-        }
     }
 
-    Invalidate();
     return true;
 }
 
@@ -338,16 +490,16 @@ bool CalendarWindow::OnKeyDown(WPARAM virtualKey, LPARAM lParam) {
     const bool isRepeat = (lParam & (static_cast<LPARAM>(1) << 30)) != 0;
     switch (virtualKey) {
         case VK_LEFT:
-            NavigateMonth(-1);
+            NavigateMonth(-1, true);
             return true;
         case VK_RIGHT:
-            NavigateMonth(1);
+            NavigateMonth(1, true);
             return true;
         case VK_UP:
-            NavigateYear(1);
+            NavigateYear(1, true);
             return true;
         case VK_DOWN:
-            NavigateYear(-1);
+            NavigateYear(-1, true);
             return true;
         case VK_SPACE:
         case VK_HOME:
@@ -417,39 +569,21 @@ void CalendarWindow::PaintHeaderContent(Gdiplus::Graphics& g, Gdiplus::RectF /*h
     PaintNavArrowButton(g, NextArrowRect(), true, kItemNextMonth);
 
     // Bold uppercase month name between < and > arrows.
-    {
-        auto monthFont = CreateUiFont(L"Segoe UI", L"Arial", 14.5f, Gdiplus::FontStyleBold);
-        Gdiplus::StringFormat fmt;
-        fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
-        fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-        fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-
+    if (monthFont_ && fmtCenter_ && headerShadowBrush_ && headerTextBrush_) {
         const std::wstring monthText = MonthNameUppercase(viewMonth_);
         Gdiplus::RectF shadowRect = MonthLabelRect();
         shadowRect.Offset(0.0f, 1.0f);
-        Gdiplus::SolidBrush shadowBrush(Gdiplus::Color(75, 0, 0, 0));
-        g.DrawString(monthText.c_str(), static_cast<INT>(monthText.size()), monthFont.get(), shadowRect, &fmt, &shadowBrush);
-
-        Gdiplus::SolidBrush textBrush(Gdiplus::Color(250, 255, 255, 255));
-        g.DrawString(monthText.c_str(), static_cast<INT>(monthText.size()), monthFont.get(), MonthLabelRect(), &fmt, &textBrush);
+        g.DrawString(monthText.c_str(), static_cast<INT>(monthText.size()), monthFont_.get(), shadowRect, fmtCenter_.get(), headerShadowBrush_.get());
+        g.DrawString(monthText.c_str(), static_cast<INT>(monthText.size()), monthFont_.get(), MonthLabelRect(), fmtCenter_.get(), headerTextBrush_.get());
     }
 
     // Large bold 4-digit year on the right side (left of close button).
-    {
-        auto yearFont = CreateUiFont(L"Segoe UI", L"Arial", 17.5f, Gdiplus::FontStyleBold);
-        Gdiplus::StringFormat fmt;
-        fmt.SetAlignment(Gdiplus::StringAlignmentFar);
-        fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-        fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-
+    if (yearFont_ && fmtFarCenter_ && headerShadowBrush_ && headerTextBrush_) {
         const std::wstring yearText = std::to_wstring(viewYear_);
         Gdiplus::RectF shadowRect = YearLabelRect();
         shadowRect.Offset(0.0f, 1.0f);
-        Gdiplus::SolidBrush shadowBrush(Gdiplus::Color(75, 0, 0, 0));
-        g.DrawString(yearText.c_str(), static_cast<INT>(yearText.size()), yearFont.get(), shadowRect, &fmt, &shadowBrush);
-
-        Gdiplus::SolidBrush textBrush(Gdiplus::Color(250, 255, 255, 255));
-        g.DrawString(yearText.c_str(), static_cast<INT>(yearText.size()), yearFont.get(), YearLabelRect(), &fmt, &textBrush);
+        g.DrawString(yearText.c_str(), static_cast<INT>(yearText.size()), yearFont_.get(), shadowRect, fmtFarCenter_.get(), headerShadowBrush_.get());
+        g.DrawString(yearText.c_str(), static_cast<INT>(yearText.size()), yearFont_.get(), YearLabelRect(), fmtFarCenter_.get(), headerTextBrush_.get());
     }
 }
 
@@ -457,17 +591,22 @@ void CalendarWindow::PaintNavArrowButton(Gdiplus::Graphics& g, const Gdiplus::Re
     const bool pressed = (PressedItemId() == itemId);
     const bool hovered = (!pressed && PressedItemId() == -1 && HoveredItemId() == itemId);
 
-    if (pressed) {
-        Gdiplus::SolidBrush bgBrush(Gdiplus::Color(95, 0, 0, 0));
-        g.FillEllipse(&bgBrush, rect);
-    } else if (hovered) {
-        Gdiplus::SolidBrush bgBrush(Gdiplus::Color(55, 0, 0, 0));
-        g.FillEllipse(&bgBrush, rect);
+    if (dynBrush_) {
+        if (pressed) {
+            dynBrush_->SetColor(Gdiplus::Color(95, 0, 0, 0));
+            g.FillEllipse(dynBrush_.get(), rect);
+        } else if (hovered) {
+            dynBrush_->SetColor(Gdiplus::Color(55, 0, 0, 0));
+            g.FillEllipse(dynBrush_.get(), rect);
 
-        Gdiplus::RectF borderRect = rect;
-        borderRect.Inflate(-0.5f, -0.5f);
-        Gdiplus::Pen borderPen(Gdiplus::Color(50, 255, 255, 255), 1.0f);
-        g.DrawEllipse(&borderPen, borderRect);
+            if (dynPen_) {
+                Gdiplus::RectF borderRect = rect;
+                borderRect.Inflate(-0.5f, -0.5f);
+                dynPen_->SetColor(Gdiplus::Color(50, 255, 255, 255));
+                dynPen_->SetWidth(1.0f);
+                g.DrawEllipse(dynPen_.get(), borderRect);
+            }
+        }
     }
 
     const float cx = rect.X + rect.Width * 0.5f;
@@ -476,32 +615,40 @@ void CalendarWindow::PaintNavArrowButton(Gdiplus::Graphics& g, const Gdiplus::Re
     const float halfH = 5.4f;
     const BYTE alpha = pressed ? 250 : (hovered ? 245 : 210);
 
-    Gdiplus::Pen arrowPen(Gdiplus::Color(alpha, 255, 255, 255), 2.0f);
-    arrowPen.SetStartCap(Gdiplus::LineCapRound);
-    arrowPen.SetEndCap(Gdiplus::LineCapRound);
-    arrowPen.SetLineJoin(Gdiplus::LineJoinRound);
+    if (dynPen_) {
+        dynPen_->SetColor(Gdiplus::Color(alpha, 255, 255, 255));
+        dynPen_->SetWidth(2.0f);
+        dynPen_->SetStartCap(Gdiplus::LineCapRound);
+        dynPen_->SetEndCap(Gdiplus::LineCapRound);
+        dynPen_->SetLineJoin(Gdiplus::LineJoinRound);
 
-    Gdiplus::PointF pts[3];
-    if (isNext) {
-        pts[0] = {cx - halfW * 0.6f, cy - halfH};
-        pts[1] = {cx + halfW, cy};
-        pts[2] = {cx - halfW * 0.6f, cy + halfH};
-    } else {
-        pts[0] = {cx + halfW * 0.6f, cy - halfH};
-        pts[1] = {cx - halfW, cy};
-        pts[2] = {cx + halfW * 0.6f, cy + halfH};
+        Gdiplus::PointF pts[3];
+        if (isNext) {
+            pts[0] = {cx - halfW * 0.6f, cy - halfH};
+            pts[1] = {cx + halfW, cy};
+            pts[2] = {cx - halfW * 0.6f, cy + halfH};
+        } else {
+            pts[0] = {cx + halfW * 0.6f, cy - halfH};
+            pts[1] = {cx - halfW, cy};
+            pts[2] = {cx + halfW * 0.6f, cy + halfH};
+        }
+        g.DrawLines(dynPen_.get(), pts, 3);
+        dynPen_->SetStartCap(Gdiplus::LineCapFlat);
+        dynPen_->SetEndCap(Gdiplus::LineCapFlat);
+        dynPen_->SetLineJoin(Gdiplus::LineJoinMiter);
     }
-    g.DrawLines(&arrowPen, pts, 3);
 }
 
-void CalendarWindow::PaintContent(Gdiplus::Graphics& g, Gdiplus::RectF /*contentRect*/) {
-    // 1. Faded project logo watermark behind all calendar text.
+void CalendarWindow::PaintStaticBodyContent(Gdiplus::Graphics& g, Gdiplus::RectF /*contentRect*/) {
+    // 1. Pre-baked faded project logo watermark behind all calendar text.
     PaintLogoWatermark(g);
 
     // 2. Weekday header row (SUN - SAT) + subtle divider.
     PaintWeekdayHeader(g);
+}
 
-    // 3. Monthly day grid + Today golden glitter burst (if active).
+void CalendarWindow::PaintContent(Gdiplus::Graphics& g, Gdiplus::RectF /*contentRect*/) {
+    // Monthly day grid + Today golden glitter burst (if active).
     const YearMonthDay today = QueryLocalToday();
     PaintDayGrid(g, today);
 }
@@ -510,72 +657,18 @@ void CalendarWindow::PaintLogoWatermark(Gdiplus::Graphics& g) const {
     if (!logoBitmap_) {
         return;
     }
-
-    constexpr float kWatermarkCenterX = 246.0f;
-    constexpr float kWatermarkCenterY = 335.0f;
-    constexpr float kTargetBox = 180.0f;
-    constexpr float kWatermarkAlpha = 0.12f;
-
-    const float srcW = static_cast<float>(logoBitmap_->GetWidth());
-    const float srcH = static_cast<float>(logoBitmap_->GetHeight());
-    if (srcW <= 0.0f || srcH <= 0.0f) {
-        return;
-    }
-
-    const float scale = std::min(kTargetBox / srcW, kTargetBox / srcH);
-    const float drawW = srcW * scale;
-    const float drawH = srcH * scale;
-    const Gdiplus::RectF dstRect(
-        kWatermarkCenterX - drawW * 0.5f,
-        kWatermarkCenterY - drawH * 0.5f,
-        drawW,
-        drawH
-    );
-
-    Gdiplus::ColorMatrix matrix = {
-        1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
-        0.0f, 0.0f, 0.0f, kWatermarkAlpha, 0.0f,
-        0.0f, 0.0f, 0.0f, 0.0f, 1.0f
-    };
-
-    Gdiplus::ImageAttributes attrs;
-    attrs.SetColorMatrix(&matrix, Gdiplus::ColorMatrixFlagsDefault, Gdiplus::ColorAdjustTypeBitmap);
-
-    const Gdiplus::InterpolationMode prevInterp = g.GetInterpolationMode();
-    g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-    g.DrawImage(
-        logoBitmap_.get(),
-        dstRect,
-        0.0f,
-        0.0f,
-        srcW,
-        srcH,
-        Gdiplus::UnitPixel,
-        &attrs
-    );
-    g.SetInterpolationMode(prevInterp);
+    g.DrawImage(logoBitmap_.get(), logoDrawRect_);
 }
 
 void CalendarWindow::PaintWeekdayHeader(Gdiplus::Graphics& g) const {
-    const bool hasSemibold = (Gdiplus::FontFamily(L"Segoe UI Semibold").GetLastStatus() == Gdiplus::Ok);
-    auto weekdayFont = hasSemibold
-        ? CreateUiFont(L"Segoe UI Semibold", L"Segoe UI", 8.5f, Gdiplus::FontStyleRegular)
-        : CreateUiFont(L"Segoe UI", L"Arial", 8.5f, Gdiplus::FontStyleBold);
-
-    Gdiplus::StringFormat fmt;
-    fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
-    fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-    fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+    if (!weekdayFont_ || !fmtCenter_ || !sunBrush_ || !slateBrush_) {
+        return;
+    }
 
     constexpr float kGridLeft = 56.0f;
     constexpr float kColWidth = 380.0f / 7.0f;
     constexpr float kHeaderTop = 142.0f;
     constexpr float kHeaderHeight = 26.0f;
-
-    Gdiplus::SolidBrush sunBrush(Gdiplus::Color(255, 0xF8, 0x71, 0x71));
-    Gdiplus::SolidBrush slateBrush(Gdiplus::Color(255, 0x98, 0xA0, 0xB3));
 
     for (int col = 0; col < 7; ++col) {
         const Gdiplus::RectF colRect(
@@ -588,31 +681,25 @@ void CalendarWindow::PaintWeekdayHeader(Gdiplus::Graphics& g) const {
         g.DrawString(
             label,
             3,
-            weekdayFont.get(),
+            weekdayFont_.get(),
             colRect,
-            &fmt,
-            (col == 0) ? &sunBrush : &slateBrush
+            fmtCenter_.get(),
+            (col == 0) ? sunBrush_.get() : slateBrush_.get()
         );
     }
 
-    Gdiplus::Pen dividerPen(Gdiplus::Color(16, 255, 255, 255), 1.0f);
-    g.DrawLine(&dividerPen, 64.0f, 172.0f, 428.0f, 172.0f);
+    if (weekdayDividerPen_) {
+        g.DrawLine(weekdayDividerPen_.get(), 64.0f, 172.0f, 428.0f, 172.0f);
+    }
 }
 
 void CalendarWindow::PaintDayGrid(Gdiplus::Graphics& g, const YearMonthDay& today) const {
+    if (!dayNormalFont_ || !dayBoldFont_ || !fmtCenter_ || !dynBrush_ || !dynPen_ || !reusablePath_) {
+        return;
+    }
+
     const int days = DaysInMonth(viewYear_, viewMonth_);
     const int firstWeekday = DayOfWeek(viewYear_, viewMonth_, 1);
-
-    const bool hasSemibold = (Gdiplus::FontFamily(L"Segoe UI Semibold").GetLastStatus() == Gdiplus::Ok);
-    auto normalFont = hasSemibold
-        ? CreateUiFont(L"Segoe UI Semibold", L"Segoe UI", 11.0f, Gdiplus::FontStyleRegular)
-        : CreateUiFont(L"Segoe UI", L"Arial", 11.0f, Gdiplus::FontStyleBold);
-    auto boldFont = CreateUiFont(L"Segoe UI", L"Arial", 11.2f, Gdiplus::FontStyleBold);
-
-    Gdiplus::StringFormat fmt;
-    fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
-    fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-    fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
     std::optional<Gdiplus::RectF> todayPillRect;
 
@@ -622,6 +709,7 @@ void CalendarWindow::PaintDayGrid(Gdiplus::Graphics& g, const YearMonthDay& toda
         todayPillRect = CellPillRect(idx / 7, idx % 7);
     }
 
+    Gdiplus::GraphicsPath& pillPath = *reusablePath_;
     for (int day = 1; day <= days; ++day) {
         const int idx = firstWeekday + (day - 1);
         const int row = idx / 7;
@@ -638,62 +726,72 @@ void CalendarWindow::PaintDayGrid(Gdiplus::Graphics& g, const YearMonthDay& toda
         const bool isHovered = (!isPressed && PressedItemId() == -1 && HoveredItemId() == itemId);
         const bool isSunday = (col == 0);
 
-        Gdiplus::GraphicsPath pillPath;
-        AddRoundedRectPath(pillPath, pillRect, 12.0f);
+        if (isToday || isSelected || isPressed || isHovered) {
+            pillPath.Reset();
+            AddRoundedRectPath(pillPath, pillRect, 12.0f);
 
-        if (isToday) {
-            const BYTE fillAlpha = isSelected ? 48 : (isHovered ? 42 : 30);
-            Gdiplus::SolidBrush fillBrush(Gdiplus::Color(fillAlpha, 0xFF, 0xC1, 0x07));
-            g.FillPath(&fillBrush, &pillPath);
+            if (isToday) {
+                const BYTE fillAlpha = isSelected ? 48 : (isHovered ? 42 : 30);
+                dynBrush_->SetColor(Gdiplus::Color(fillAlpha, 0xFF, 0xC1, 0x07));
+                g.FillPath(dynBrush_.get(), &pillPath);
 
-            const BYTE ringAlpha = isSelected ? 245 : 205;
-            const float ringWidth = isSelected ? 1.8f : 1.5f;
-            Gdiplus::Pen ringPen(Gdiplus::Color(ringAlpha, 0xFF, 0xC1, 0x07), ringWidth);
-            g.DrawPath(&ringPen, &pillPath);
-        } else if (isSelected) {
-            Gdiplus::SolidBrush fillBrush(Gdiplus::Color(isHovered ? 34 : 26, 255, 255, 255));
-            g.FillPath(&fillBrush, &pillPath);
+                const BYTE ringAlpha = isSelected ? 245 : 205;
+                const float ringWidth = isSelected ? 1.8f : 1.5f;
+                dynPen_->SetColor(Gdiplus::Color(ringAlpha, 0xFF, 0xC1, 0x07));
+                dynPen_->SetWidth(ringWidth);
+                g.DrawPath(dynPen_.get(), &pillPath);
+            } else if (isSelected) {
+                dynBrush_->SetColor(Gdiplus::Color(isHovered ? 34 : 26, 255, 255, 255));
+                g.FillPath(dynBrush_.get(), &pillPath);
 
-            Gdiplus::Pen ringPen(Gdiplus::Color(110, 255, 255, 255), 1.25f);
-            g.DrawPath(&ringPen, &pillPath);
-        } else if (isPressed) {
-            Gdiplus::SolidBrush fillBrush(Gdiplus::Color(28, 255, 255, 255));
-            g.FillPath(&fillBrush, &pillPath);
+                dynPen_->SetColor(Gdiplus::Color(110, 255, 255, 255));
+                dynPen_->SetWidth(1.25f);
+                g.DrawPath(dynPen_.get(), &pillPath);
+            } else if (isPressed) {
+                dynBrush_->SetColor(Gdiplus::Color(28, 255, 255, 255));
+                g.FillPath(dynBrush_.get(), &pillPath);
 
-            Gdiplus::Pen ringPen(Gdiplus::Color(48, 255, 255, 255), 1.0f);
-            g.DrawPath(&ringPen, &pillPath);
-        } else if (isHovered) {
-            Gdiplus::SolidBrush fillBrush(Gdiplus::Color(16, 255, 255, 255));
-            g.FillPath(&fillBrush, &pillPath);
+                dynPen_->SetColor(Gdiplus::Color(48, 255, 255, 255));
+                dynPen_->SetWidth(1.0f);
+                g.DrawPath(dynPen_.get(), &pillPath);
+            } else {
+                dynBrush_->SetColor(Gdiplus::Color(16, 255, 255, 255));
+                g.FillPath(dynBrush_.get(), &pillPath);
 
-            Gdiplus::Pen ringPen(Gdiplus::Color(28, 255, 255, 255), 1.0f);
-            g.DrawPath(&ringPen, &pillPath);
+                dynPen_->SetColor(Gdiplus::Color(28, 255, 255, 255));
+                dynPen_->SetWidth(1.0f);
+                g.DrawPath(dynPen_.get(), &pillPath);
+            }
         }
 
         if (isToday && glitterActive_ && todayPillRect.has_value()) {
             PaintGlitterEffect(g, *todayPillRect);
         }
 
-        Gdiplus::Color textColor;
+        Gdiplus::Brush* useBrush = nullptr;
         if (isToday) {
-            textColor = isSelected
+            dynBrush_->SetColor(isSelected
                 ? Gdiplus::Color(255, 0xFF, 0xF8, 0xDC)
-                : Gdiplus::Color(255, 0xFF, 0xE2, 0x4D);
-        } else if (isSunday) {
-            textColor = Gdiplus::Color(255, 0xF8, 0x71, 0x71);
+                : Gdiplus::Color(255, 0xFF, 0xE2, 0x4D));
+            useBrush = dynBrush_.get();
+        } else if (isSunday && sunBrush_) {
+            useBrush = sunBrush_.get();
+        } else if (dayLightBrush_) {
+            useBrush = dayLightBrush_.get();
         } else {
-            textColor = Gdiplus::Color(255, 0xF1, 0xF4, 0xF9);
+            dynBrush_->SetColor(Gdiplus::Color(255, 0xF1, 0xF4, 0xF9));
+            useBrush = dynBrush_.get();
         }
 
-        const std::wstring dayStr = std::to_wstring(day);
-        Gdiplus::SolidBrush textBrush(textColor);
+        wchar_t dayBuf[8]{};
+        const int len = swprintf_s(dayBuf, L"%d", day);
         g.DrawString(
-            dayStr.c_str(),
-            static_cast<INT>(dayStr.size()),
-            (isToday || isSelected) ? boldFont.get() : normalFont.get(),
+            dayBuf,
+            len,
+            (isToday || isSelected) ? dayBoldFont_.get() : dayNormalFont_.get(),
             pillRect,
-            &fmt,
-            &textBrush
+            fmtCenter_.get(),
+            useBrush
         );
     }
 }
@@ -708,8 +806,8 @@ void CalendarWindow::PaintGlitterEffect(Gdiplus::Graphics& g, const Gdiplus::Rec
     const float cx = cellPill.X + cellPill.Width * 0.5f;
     const float cy = cellPill.Y + cellPill.Height * 0.5f;
 
-    // 1. Soft pulsing amber radial glow centered on today's cell.
-    {
+    // 1. Pre-baked soft pulsing amber radial glow centered on today's cell.
+    if (glitterGlowBitmap_ && glitterAlphaAttrs_) {
         const float pulse = 0.86f + 0.14f * std::sin(p * 12.5f);
         const float glowRadius = 46.0f + 14.0f * std::sin(p * kPi * 0.5f);
         const Gdiplus::RectF glowRect(
@@ -718,32 +816,35 @@ void CalendarWindow::PaintGlitterEffect(Gdiplus::Graphics& g, const Gdiplus::Rec
             glowRadius * 2.0f,
             glowRadius * 2.0f
         );
-
-        Gdiplus::GraphicsPath glowPath;
-        glowPath.AddEllipse(glowRect);
-
-        Gdiplus::PathGradientBrush glowBrush(&glowPath);
-        glowBrush.SetCenterPoint(Gdiplus::PointF(cx, cy));
-
-        const BYTE centerAlpha = static_cast<BYTE>(std::clamp(std::lround(115.0f * fadeOut * pulse), 0L, 255L));
-        const BYTE midAlpha = static_cast<BYTE>(std::clamp(std::lround(52.0f * fadeOut * pulse), 0L, 255L));
-        const Gdiplus::Color colors[3] = {
-            Gdiplus::Color(0, 0xFF, 0xC1, 0x07),
-            Gdiplus::Color(midAlpha, 0xFF, 0xE2, 0x4D),
-            Gdiplus::Color(centerAlpha, 0xFF, 0xF8, 0xDC)
+        const float alphaScale = (115.0f / 255.0f) * fadeOut * pulse;
+        const Gdiplus::ColorMatrix cm = {
+            1.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 1.0f, 0.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 1.0f, 0.0f, 0.0f,
+            0.0f, 0.0f, 0.0f, alphaScale, 0.0f,
+            0.0f, 0.0f, 0.0f, 0.0f, 1.0f
         };
-        const Gdiplus::REAL positions[3] = {0.0f, 0.55f, 1.0f};
-        glowBrush.SetInterpolationColors(colors, positions, 3);
-        g.FillPath(&glowBrush, &glowPath);
+        glitterAlphaAttrs_->SetColorMatrix(&cm, Gdiplus::ColorMatrixFlagsDefault, Gdiplus::ColorAdjustTypeBitmap);
+        g.DrawImage(
+            glitterGlowBitmap_.get(),
+            glowRect,
+            0.0f,
+            0.0f,
+            static_cast<float>(kGlowSpriteSize),
+            static_cast<float>(kGlowSpriteSize),
+            Gdiplus::UnitPixel,
+            glitterAlphaAttrs_.get()
+        );
     }
 
     // 2. Subtle golden shimmer sweep across today's pill during the first ~1.0s.
-    if (p < 0.60f) {
+    if (p < 0.60f && reusablePath_) {
         const float sweepT = p / 0.60f;
         const float sweepAlphaFactor = std::sin(sweepT * kPi) * fadeOut;
         const BYTE bandAlpha = static_cast<BYTE>(std::clamp(std::lround(125.0f * sweepAlphaFactor), 0L, 255L));
         if (bandAlpha > 0) {
-            Gdiplus::GraphicsPath cellPath;
+            Gdiplus::GraphicsPath& cellPath = *reusablePath_;
+            cellPath.Reset();
             AddRoundedRectPath(cellPath, cellPill, 12.0f);
 
             const Gdiplus::GraphicsState saved = g.Save();
@@ -774,18 +875,24 @@ void CalendarWindow::PaintGlitterEffect(Gdiplus::Graphics& g, const Gdiplus::Rec
     }
 
     // 3. Burst highlight ring around today's pill.
-    {
+    if (reusablePath_ && dynPen_) {
         Gdiplus::RectF ringRect = cellPill;
         ringRect.Inflate(1.5f * (1.0f - p), 1.5f * (1.0f - p));
-        Gdiplus::GraphicsPath ringPath;
+        Gdiplus::GraphicsPath& ringPath = *reusablePath_;
+        ringPath.Reset();
         AddRoundedRectPath(ringPath, ringRect, 13.0f);
 
         const BYTE ringAlpha = static_cast<BYTE>(std::clamp(std::lround(210.0f * fadeOut), 0L, 255L));
-        Gdiplus::Pen burstPen(Gdiplus::Color(ringAlpha, 0xFF, 0xE2, 0x4D), 2.0f);
-        g.DrawPath(&burstPen, &ringPath);
+        dynPen_->SetColor(Gdiplus::Color(ringAlpha, 0xFF, 0xE2, 0x4D));
+        dynPen_->SetWidth(2.0f);
+        g.DrawPath(dynPen_.get(), &ringPath);
     }
 
     // 4. Twinkling 4-point star sparkles and golden dust motes.
+    if (!dynBrush_ || !reusablePath_) {
+        return;
+    }
+
     static const Gdiplus::Color kPalette[3] = {
         Gdiplus::Color(255, 0xFF, 0xF8, 0xDC), // #FFF8DC
         Gdiplus::Color(255, 0xFF, 0xE2, 0x4D), // #FFE24D
@@ -793,6 +900,7 @@ void CalendarWindow::PaintGlitterEffect(Gdiplus::Graphics& g, const Gdiplus::Rec
     };
 
     const float easeOut = 1.0f - (1.0f - p) * (1.0f - p);
+    Gdiplus::GraphicsPath& starPath = *reusablePath_;
     for (const GlitterParticle& particle : glitterParticles_) {
         const float r = particle.baseDist + particle.driftDist * easeOut;
         const float px = cx + std::cos(particle.angleRad) * r;
@@ -812,20 +920,20 @@ void CalendarWindow::PaintGlitterEffect(Gdiplus::Graphics& g, const Gdiplus::Rec
             const float innerR = outerR * 0.24f;
             const float rot = particle.rotation + particle.spinSpeed * p;
 
-            Gdiplus::GraphicsPath starPath;
+            starPath.Reset();
             AddFourPointStarPath(starPath, px, py, outerR, innerR, rot);
-            Gdiplus::SolidBrush starBrush(drawColor);
-            g.FillPath(&starBrush, &starPath);
+            dynBrush_->SetColor(drawColor);
+            g.FillPath(dynBrush_.get(), &starPath);
 
             // Tiny bright #FFF8DC core pinpoint.
             const BYTE coreAlpha = static_cast<BYTE>(std::clamp(std::lround(230.0f * fadeOut * twinkle), 0L, 255L));
-            Gdiplus::SolidBrush coreBrush(Gdiplus::Color(coreAlpha, 0xFF, 0xF8, 0xDC));
+            dynBrush_->SetColor(Gdiplus::Color(coreAlpha, 0xFF, 0xF8, 0xDC));
             const float coreR = std::max(0.9f, outerR * 0.16f);
-            g.FillEllipse(&coreBrush, px - coreR, py - coreR, coreR * 2.0f, coreR * 2.0f);
+            g.FillEllipse(dynBrush_.get(), px - coreR, py - coreR, coreR * 2.0f, coreR * 2.0f);
         } else {
             const float dotR = particle.size * (0.75f + 0.35f * twinkle);
-            Gdiplus::SolidBrush dotBrush(drawColor);
-            g.FillEllipse(&dotBrush, px - dotR, py - dotR, dotR * 2.0f, dotR * 2.0f);
+            dynBrush_->SetColor(drawColor);
+            g.FillEllipse(dynBrush_.get(), px - dotR, py - dotR, dotR * 2.0f, dotR * 2.0f);
         }
     }
 }

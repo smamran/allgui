@@ -413,25 +413,41 @@ void CalendarHeader::paintMonthYearLabels(QPainter& painter) const {
 }
 
 void CalendarHeader::paintEvent(QPaintEvent* /*event*/) {
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing, true);
+    const qreal dpr = qMax<qreal>(1.0, devicePixelRatioF());
+    const QSize curSize = size();
+    if (m_staticHeaderCache.isNull()
+        || m_cachedHeaderSize != curSize
+        || !qFuzzyCompare(m_cachedHeaderDpr, dpr)) {
+        const QSize pixSize(qRound(curSize.width() * dpr), qRound(curSize.height() * dpr));
+        QPixmap cache(pixSize);
+        cache.setDevicePixelRatio(dpr);
+        cache.fill(Qt::transparent);
 
-    const QRectF band = headerBandRect();
+        QPainter hp(&cache);
+        hp.setRenderHint(QPainter::Antialiasing, true);
 
-    // Paint red gradient header first
-    paintRedHeaderBand(painter, band);
+        const QRectF band = headerBandRect();
+        paintRedHeaderBand(hp, band);
 
-    // Paint the 4 evenly spaced metallic rings & grommets on top
-    const int count = CalendarShellTheme::RingCount;
-    const qreal leftX = CalendarShellTheme::RingHorizontalInset;
-    const qreal rightX = band.width() - CalendarShellTheme::RingHorizontalInset;
-    const qreal step = (count > 1) ? (rightX - leftX) / static_cast<qreal>(count - 1) : 0.0;
+        const int count = CalendarShellTheme::RingCount;
+        const qreal leftX = CalendarShellTheme::RingHorizontalInset;
+        const qreal rightX = band.width() - CalendarShellTheme::RingHorizontalInset;
+        const qreal step = (count > 1) ? (rightX - leftX) / static_cast<qreal>(count - 1) : 0.0;
+        for (int i = 0; i < count; ++i) {
+            const qreal cx = (count > 1) ? (leftX + i * step) : band.center().x();
+            paintBindingRingAssembly(hp, cx, band.top());
+        }
+        hp.end();
 
-    for (int i = 0; i < count; ++i) {
-        const qreal cx = (count > 1) ? (leftX + i * step) : band.center().x();
-        paintBindingRingAssembly(painter, cx, band.top());
+        m_staticHeaderCache = cache;
+        m_cachedHeaderSize = curSize;
+        m_cachedHeaderDpr = dpr;
     }
 
+    QPainter painter(this);
+    painter.drawPixmap(0, 0, m_staticHeaderCache);
+
     // Paint month and year labels in the clear lower band
+    painter.setRenderHint(QPainter::Antialiasing, true);
     paintMonthYearLabels(painter);
 }

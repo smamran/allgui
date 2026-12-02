@@ -79,4 +79,7 @@ private:
     CalendarGridWidget* m_calendarGrid = nullptr;
     PillActionButton* m_actionButton = nullptr;
     QPixmap m_watermarkPixmap;
+    mutable QPixmap m_staticBackdropCache;
+    mutable QSize m_cachedBackdropSize;
+    mutable qreal m_cachedBackdropDpr = 0.0;
 };

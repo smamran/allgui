@@ -78,6 +78,8 @@ VK_RIGHT = 0x27
 VK_DOWN = 0x28
 TME_LEAVE = 0x00000002
 HTCLIENT = 1
+PM_NOREMOVE = 0x0000
+PM_REMOVE = 0x0001
 
 IDC_ARROW = 32512
 IDC_HAND = 32649
@@ -94,6 +96,7 @@ SmoothingModeAntiAlias = 4
 PixelOffsetModeHighQuality = 2
 CompositingQualityDefault = 0
 CompositingQualityHighQuality = 2
+InterpolationModeBilinear = 3
 InterpolationModeHighQualityBicubic = 7
 TextRenderingHintAntiAliasGridFit = 3
 TextRenderingHintAntiAlias = 4
@@ -250,6 +253,13 @@ gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 msimg32 = ctypes.WinDLL("msimg32", use_last_error=True)
 gdiplus = ctypes.WinDLL("gdiplus", use_last_error=True)
 shlwapi = ctypes.WinDLL("shlwapi", use_last_error=True)
+winmm = ctypes.WinDLL("winmm", use_last_error=True)
+
+winmm.timeBeginPeriod.argtypes = [wintypes.UINT]
+winmm.timeBeginPeriod.restype = wintypes.UINT
+
+winmm.timeEndPeriod.argtypes = [wintypes.UINT]
+winmm.timeEndPeriod.restype = wintypes.UINT
 
 shlwapi.SHCreateMemStream.argtypes = [ctypes.c_void_p, wintypes.UINT]
 shlwapi.SHCreateMemStream.restype = ctypes.c_void_p
@@ -298,6 +308,15 @@ user32.DefWindowProcW.restype = LRESULT
 
 user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
 user32.GetMessageW.restype = wintypes.BOOL
+
+user32.PeekMessageW.argtypes = [
+    ctypes.POINTER(wintypes.MSG),
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.UINT,
+    wintypes.UINT,
+]
+user32.PeekMessageW.restype = wintypes.BOOL
 
 user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
 user32.TranslateMessage.restype = wintypes.BOOL
@@ -551,6 +570,9 @@ gdiplus.GdipResetClip.restype = GpStatus
 gdiplus.GdipScaleWorldTransform.argtypes = [ctypes.c_void_p, REAL, REAL, ctypes.c_int]
 gdiplus.GdipScaleWorldTransform.restype = GpStatus
 
+gdiplus.GdipRotateWorldTransform.argtypes = [ctypes.c_void_p, REAL, ctypes.c_int]
+gdiplus.GdipRotateWorldTransform.restype = GpStatus
+
 gdiplus.GdipTranslateWorldTransform.argtypes = [ctypes.c_void_p, REAL, REAL, ctypes.c_int]
 gdiplus.GdipTranslateWorldTransform.restype = GpStatus
 
@@ -797,6 +819,125 @@ def current_gdiplus_session_gen() -> int:
     return _GDIPLUS_SESSION_GEN
 
 
+_FONT_FAMILY_CACHE: dict[tuple[str, str, int], tuple[ctypes.c_void_p, int]] = {}
+_FONT_CACHE: dict[tuple[str, str, float, bool, int], ctypes.c_void_p] = {}
+_FORMAT_CACHE: dict[tuple[int, int, bool, int], ctypes.c_void_p] = {}
+_BRUSH_CACHE: dict[tuple[int, int], ctypes.c_void_p] = {}
+_STAR_UNIT_PATH_CACHE: dict[tuple[float, int], ctypes.c_void_p] = {}
+_IMAGE_ATTR_CACHE: dict[int, ctypes.c_void_p] = {}
+
+
+def _dispose_gp_caches() -> None:
+    if _GDIPLUS_ACTIVE:
+        for attr in _IMAGE_ATTR_CACHE.values():
+            if attr:
+                gdiplus.GdipDisposeImageAttributes(attr)
+        for path in _STAR_UNIT_PATH_CACHE.values():
+            if path:
+                gdiplus.GdipDeletePath(path)
+        for brush in _BRUSH_CACHE.values():
+            if brush:
+                gdiplus.GdipDeleteBrush(brush)
+        for fmt in _FORMAT_CACHE.values():
+            if fmt:
+                gdiplus.GdipDeleteStringFormat(fmt)
+        for gp_font in _FONT_CACHE.values():
+            if gp_font:
+                gdiplus.GdipDeleteFont(gp_font)
+        for fam, _ in _FONT_FAMILY_CACHE.values():
+            if fam:
+                gdiplus.GdipDeleteFontFamily(fam)
+    _IMAGE_ATTR_CACHE.clear()
+    _STAR_UNIT_PATH_CACHE.clear()
+    _BRUSH_CACHE.clear()
+    _FORMAT_CACHE.clear()
+    _FONT_CACHE.clear()
+    _FONT_FAMILY_CACHE.clear()
+
+
+def _get_cached_solid_brush(color: int) -> ctypes.c_void_p:
+    key = (int(color) & 0xFFFFFFFF, _GDIPLUS_SESSION_GEN)
+    brush = _BRUSH_CACHE.get(key)
+    if brush:
+        return brush
+    if len(_BRUSH_CACHE) >= 512:
+        if _GDIPLUS_ACTIVE:
+            for b in _BRUSH_CACHE.values():
+                if b:
+                    gdiplus.GdipDeleteBrush(b)
+        _BRUSH_CACHE.clear()
+    brush = ctypes.c_void_p()
+    check_gp(gdiplus.GdipCreateSolidFill(key[0], ctypes.byref(brush)), "GdipCreateSolidFill")
+    _BRUSH_CACHE[key] = brush
+    return brush
+
+
+def _get_cached_font(family_name: str, fallback_family: str, size_px: float, bold: bool) -> ctypes.c_void_p:
+    gen = _GDIPLUS_SESSION_GEN
+    fkey = (family_name, fallback_family, float(size_px), bool(bold), gen)
+    cached = _FONT_CACHE.get(fkey)
+    if cached:
+        return cached
+
+    fam_key = (family_name, fallback_family, gen)
+    fam_entry = _FONT_FAMILY_CACHE.get(fam_key)
+    if fam_entry is None:
+        family = ctypes.c_void_p()
+        style = FontStyleBold if bold else FontStyleRegular
+        fallback_style = FontStyleBold if (bold or "semibold" in family_name.lower()) else FontStyleRegular
+        status = gdiplus.GdipCreateFontFamilyFromName(family_name, None, ctypes.byref(family))
+        if status != 0:
+            status = gdiplus.GdipCreateFontFamilyFromName(fallback_family, None, ctypes.byref(family))
+            style = fallback_style
+        if status != 0:
+            check_gp(gdiplus.GdipCreateFontFamilyFromName("Arial", None, ctypes.byref(family)), "FontFamilyFallback")
+            style = fallback_style
+        fam_entry = (family, style)
+        _FONT_FAMILY_CACHE[fam_key] = fam_entry
+    else:
+        family, style = fam_entry
+
+    gp_font = ctypes.c_void_p()
+    check_gp(gdiplus.GdipCreateFont(family, size_px, style, UnitPixel, ctypes.byref(gp_font)), "GdipCreateFont")
+    _FONT_CACHE[fkey] = gp_font
+    return gp_font
+
+
+def _get_cached_string_format(align: int, line_align: int, no_wrap: bool) -> ctypes.c_void_p:
+    key = (int(align), int(line_align), bool(no_wrap), _GDIPLUS_SESSION_GEN)
+    fmt = _FORMAT_CACHE.get(key)
+    if fmt:
+        return fmt
+    fmt = ctypes.c_void_p()
+    check_gp(gdiplus.GdipCreateStringFormat(0, 0, ctypes.byref(fmt)), "GdipCreateStringFormat")
+    gdiplus.GdipSetStringFormatAlign(fmt, align)
+    gdiplus.GdipSetStringFormatLineAlign(fmt, line_align)
+    if no_wrap:
+        gdiplus.GdipSetStringFormatFlags(fmt, StringFormatFlagsNoWrap)
+    _FORMAT_CACHE[key] = fmt
+    return fmt
+
+
+def _get_cached_star_unit_path(inner_ratio: float) -> ctypes.c_void_p:
+    key = (round(float(inner_ratio), 4), _GDIPLUS_SESSION_GEN)
+    path = _STAR_UNIT_PATH_CACHE.get(key)
+    if path:
+        return path
+    pts = (GpPointF * 8)()
+    ir = key[0]
+    for i in range(8):
+        theta = i * (math.pi / 4.0)
+        r = 1.0 if (i % 2 == 0) else ir
+        pts[i] = GpPointF(math.cos(theta) * r, math.sin(theta) * r)
+    path = ctypes.c_void_p()
+    check_gp(gdiplus.GdipCreatePath(FillModeWinding, ctypes.byref(path)), "GdipCreatePath")
+    gdiplus.GdipStartPathFigure(path)
+    gdiplus.GdipAddPathPolygon(path, pts, 8)
+    gdiplus.GdipClosePathFigure(path)
+    _STAR_UNIT_PATH_CACHE[key] = path
+    return path
+
+
 class GdiplusSession:
     """Reference-counted GDI+ runtime session."""
 
@@ -815,6 +956,7 @@ class GdiplusSession:
     def close(self) -> None:
         global _GDIPLUS_ACTIVE
         if self._active:
+            _dispose_gp_caches()
             _GDIPLUS_ACTIVE = False
             gdiplus.GdiplusShutdown(self._token)
             self._active = False
@@ -881,9 +1023,9 @@ class PremultipliedDIBSurface:
             )
             gdiplus.GdipSetSmoothingMode(gp_graphics, SmoothingModeAntiAlias)
             gdiplus.GdipSetPixelOffsetMode(gp_graphics, PixelOffsetModeHighQuality)
-            gdiplus.GdipSetCompositingQuality(gp_graphics, CompositingQualityHighQuality)
+            gdiplus.GdipSetCompositingQuality(gp_graphics, CompositingQualityDefault)
             gdiplus.GdipSetTextRenderingHint(gp_graphics, TextRenderingHintAntiAlias)
-            gdiplus.GdipSetInterpolationMode(gp_graphics, InterpolationModeHighQualityBicubic)
+            gdiplus.GdipSetInterpolationMode(gp_graphics, InterpolationModeBilinear)
         except Exception:
             if gp_graphics:
                 gdiplus.GdipDeleteGraphics(gp_graphics)
@@ -1075,13 +1217,10 @@ class GdipCanvas:
         color: int,
     ) -> None:
         path = self.rounded_rect_path(x, y, w, h, r_tl, r_tr, r_br, r_bl)
-        brush = ctypes.c_void_p()
         try:
-            check_gp(gdiplus.GdipCreateSolidFill(color, ctypes.byref(brush)), "GdipCreateSolidFill")
+            brush = _get_cached_solid_brush(color)
             gdiplus.GdipFillPath(self.g, brush, path)
         finally:
-            if brush:
-                gdiplus.GdipDeleteBrush(brush)
             gdiplus.GdipDeletePath(path)
 
     def fill_rounded_rect_linear(
@@ -1220,13 +1359,8 @@ class GdipCanvas:
                 gdiplus.GdipDeleteBrush(brush)
 
     def fill_ellipse_solid(self, cx: float, cy: float, rx: float, ry: float, color: int) -> None:
-        brush = ctypes.c_void_p()
-        try:
-            check_gp(gdiplus.GdipCreateSolidFill(color, ctypes.byref(brush)), "GdipCreateSolidFill")
-            gdiplus.GdipFillEllipse(self.g, brush, cx - rx, cy - ry, rx * 2.0, ry * 2.0)
-        finally:
-            if brush:
-                gdiplus.GdipDeleteBrush(brush)
+        brush = _get_cached_solid_brush(color)
+        gdiplus.GdipFillEllipse(self.g, brush, cx - rx, cy - ry, rx * 2.0, ry * 2.0)
 
     def stroke_ellipse(self, cx: float, cy: float, rx: float, ry: float, color: int, width: float = 1.0) -> None:
         pen = ctypes.c_void_p()
@@ -1346,19 +1480,96 @@ class GdipCanvas:
             pts[i] = GpPointF(cx + math.cos(theta) * r, cy + math.sin(theta) * r)
 
         path = ctypes.c_void_p()
-        brush = ctypes.c_void_p()
         try:
             check_gp(gdiplus.GdipCreatePath(FillModeWinding, ctypes.byref(path)), "GdipCreatePath")
             gdiplus.GdipStartPathFigure(path)
             gdiplus.GdipAddPathPolygon(path, pts, 8)
             gdiplus.GdipClosePathFigure(path)
-            check_gp(gdiplus.GdipCreateSolidFill(color, ctypes.byref(brush)), "GdipCreateSolidFill")
+            brush = _get_cached_solid_brush(color)
             gdiplus.GdipFillPath(self.g, brush, path)
         finally:
-            if brush:
-                gdiplus.GdipDeleteBrush(brush)
             if path:
                 gdiplus.GdipDeletePath(path)
+
+    def fill_unit_star_4pt(
+        self,
+        cx: float,
+        cy: float,
+        outer_r: float,
+        inner_ratio: float,
+        angle_rad: float,
+        color: int,
+        base_scale: float = 1.0,
+    ) -> None:
+        """Fill a cached unit 4-point star path via GDI+ world transform without path allocation."""
+        if outer_r <= 0.0:
+            return
+        unit_path = _get_cached_star_unit_path(inner_ratio)
+        brush = _get_cached_solid_brush(color)
+        gdiplus.GdipResetWorldTransform(self.g)
+        if base_scale != 1.0:
+            gdiplus.GdipScaleWorldTransform(self.g, REAL(base_scale), REAL(base_scale), MatrixOrderPrepend)
+        gdiplus.GdipTranslateWorldTransform(self.g, REAL(cx), REAL(cy), MatrixOrderPrepend)
+        if angle_rad != 0.0:
+            gdiplus.GdipRotateWorldTransform(self.g, REAL(math.degrees(angle_rad)), MatrixOrderPrepend)
+        gdiplus.GdipScaleWorldTransform(self.g, REAL(outer_r), REAL(outer_r), MatrixOrderPrepend)
+        gdiplus.GdipFillPath(self.g, brush, unit_path)
+
+    def draw_surface_alpha(
+        self,
+        src_surface: PremultipliedDIBSurface,
+        dst_x: float,
+        dst_y: float,
+        dst_w: float,
+        dst_h: float,
+        alpha: float = 1.0,
+    ) -> None:
+        """Draw a cached PremultipliedDIBSurface scaled into (dst_x, dst_y, dst_w, dst_h) with global alpha."""
+        if not src_surface.gp_bitmap or alpha <= 0.0:
+            return
+        alpha = max(0.0, min(1.0, alpha))
+        gen = _GDIPLUS_SESSION_GEN
+        attr = _IMAGE_ATTR_CACHE.get(gen)
+        if not attr:
+            attr = ctypes.c_void_p()
+            check_gp(gdiplus.GdipCreateImageAttributes(ctypes.byref(attr)), "GdipCreateImageAttributes")
+            _IMAGE_ATTR_CACHE[gen] = attr
+        cm = ColorMatrix()
+        cm.m[0][0] = 1.0
+        cm.m[1][1] = 1.0
+        cm.m[2][2] = 1.0
+        cm.m[3][3] = float(alpha)
+        cm.m[4][4] = 1.0
+        check_gp(
+            gdiplus.GdipSetImageAttributesColorMatrix(
+                attr,
+                ColorAdjustTypeDefault,
+                True,
+                ctypes.byref(cm),
+                None,
+                ColorMatrixFlagsDefault,
+            ),
+            "GdipSetImageAttributesColorMatrix",
+        )
+        check_gp(
+            gdiplus.GdipDrawImageRectRect(
+                self.g,
+                src_surface.gp_bitmap,
+                REAL(dst_x),
+                REAL(dst_y),
+                REAL(dst_w),
+                REAL(dst_h),
+                0.0,
+                0.0,
+                REAL(src_surface.width),
+                REAL(src_surface.height),
+                UnitPixel,
+                attr,
+                None,
+                None,
+            ),
+            "GdipDrawImageRectRect",
+        )
 
     def draw_image_alpha(
         self,
@@ -1375,6 +1586,7 @@ class GdipCanvas:
         alpha = max(0.0, min(1.0, alpha))
         attr = ctypes.c_void_p()
         gdiplus.GdipSetCompositingQuality(self.g, CompositingQualityDefault)
+        gdiplus.GdipSetInterpolationMode(self.g, InterpolationModeHighQualityBicubic)
         try:
             check_gp(gdiplus.GdipCreateImageAttributes(ctypes.byref(attr)), "GdipCreateImageAttributes")
             cm = ColorMatrix()
@@ -1416,7 +1628,8 @@ class GdipCanvas:
         finally:
             if attr:
                 gdiplus.GdipDisposeImageAttributes(attr)
-            gdiplus.GdipSetCompositingQuality(self.g, CompositingQualityHighQuality)
+            gdiplus.GdipSetInterpolationMode(self.g, InterpolationModeBilinear)
+            gdiplus.GdipSetCompositingQuality(self.g, CompositingQualityDefault)
 
     def draw_text(
         self,
@@ -1434,41 +1647,12 @@ class GdipCanvas:
         line_align: int = StringAlignmentCenter,
         no_wrap: bool = True,
     ) -> None:
-        """Draw anti-aliased text inside a rect with configurable alignment."""
-        family = ctypes.c_void_p()
-        font = ctypes.c_void_p()
-        fmt = ctypes.c_void_p()
-        brush = ctypes.c_void_p()
-        try:
-            status = gdiplus.GdipCreateFontFamilyFromName(family_name, None, ctypes.byref(family))
-            style = FontStyleBold if bold else FontStyleRegular
-            fallback_style = FontStyleBold if (bold or "semibold" in family_name.lower()) else FontStyleRegular
-            if status != 0:
-                status = gdiplus.GdipCreateFontFamilyFromName(fallback_family, None, ctypes.byref(family))
-                style = fallback_style
-            if status != 0:
-                check_gp(gdiplus.GdipCreateFontFamilyFromName("Arial", None, ctypes.byref(family)), "FontFamilyFallback")
-                style = fallback_style
-
-            check_gp(gdiplus.GdipCreateFont(family, size_px, style, UnitPixel, ctypes.byref(font)), "GdipCreateFont")
-            check_gp(gdiplus.GdipCreateStringFormat(0, 0, ctypes.byref(fmt)), "GdipCreateStringFormat")
-            gdiplus.GdipSetStringFormatAlign(fmt, align)
-            gdiplus.GdipSetStringFormatLineAlign(fmt, line_align)
-            if no_wrap:
-                gdiplus.GdipSetStringFormatFlags(fmt, StringFormatFlagsNoWrap)
-            check_gp(gdiplus.GdipCreateSolidFill(color, ctypes.byref(brush)), "GdipCreateSolidFill")
-
-            layout_rect = GpRectF(rect_x, rect_y, rect_w, rect_h)
-            gdiplus.GdipDrawString(self.g, text, -1, font, ctypes.byref(layout_rect), fmt, brush)
-        finally:
-            if brush:
-                gdiplus.GdipDeleteBrush(brush)
-            if fmt:
-                gdiplus.GdipDeleteStringFormat(fmt)
-            if font:
-                gdiplus.GdipDeleteFont(font)
-            if family:
-                gdiplus.GdipDeleteFontFamily(family)
+        """Draw anti-aliased text inside a rect with cached GDI+ Font, StringFormat, and Brush."""
+        gp_font = _get_cached_font(family_name, fallback_family, size_px, bold)
+        fmt = _get_cached_string_format(align, line_align, no_wrap)
+        brush = _get_cached_solid_brush(color)
+        layout_rect = GpRectF(rect_x, rect_y, rect_w, rect_h)
+        gdiplus.GdipDrawString(self.g, text, -1, gp_font, ctypes.byref(layout_rect), fmt, brush)
 
     def draw_centered_text(
         self,

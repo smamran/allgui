@@ -107,9 +107,47 @@ function init(): void {
   let activePressTarget: PressTarget = null;
   let pressedDay: number | null = null;
   let lastIgnoreMouse: boolean | null = null;
+  let lastCursor = '';
   let rafId: number | null = null;
+  let dragRafId: number | null = null;
+  let pendingDragPos: { x: number; y: number } | null = null;
   let lastFrameTime = performance.now();
   let currentDpr = Math.max(1, window.devicePixelRatio || 1);
+  let cellsYear = initialToday.year;
+  let cellsMonth = initialToday.month;
+
+  const ensureCellsFresh = (): void => {
+    if (cellsYear !== state.viewYear || cellsMonth !== state.viewMonth) {
+      state.cells = buildMonthCells(state.viewYear, state.viewMonth);
+      cellsYear = state.viewYear;
+      cellsMonth = state.viewMonth;
+    }
+  };
+
+  const setCanvasCursor = (cursor: string): void => {
+    if (lastCursor !== cursor) {
+      lastCursor = cursor;
+      canvas.style.cursor = cursor;
+    }
+  };
+
+  const flushDragPosition = (): void => {
+    dragRafId = null;
+    if (!drag.active || !drag.winReady || !pendingDragPos) {
+      pendingDragPos = null;
+      return;
+    }
+    const pos = pendingDragPos;
+    pendingDragPos = null;
+    void window.windowAPI.setWindowPosition(pos.x, pos.y);
+  };
+
+  const scheduleDragFlush = (): void => {
+    if (dragRafId !== null) {
+      return;
+    }
+    dragRafId = requestAnimationFrame(flushDragPosition);
+  };
 
   const syncCanvasScale = (): void => {
     currentDpr = Math.max(1, window.devicePixelRatio || 1);
@@ -142,9 +180,10 @@ function init(): void {
 
   const updateCursor = (pt: Point): void => {
     if (drag.active) {
-      canvas.style.cursor = 'grabbing';
+      setCanvasCursor('grabbing');
       return;
     }
+    ensureCellsFresh();
     if (
       hitTestCloseButton(pt) ||
       hitTestPrevMonthButton(pt) ||
@@ -152,9 +191,9 @@ function init(): void {
       hitTestPillButton(pt, state.pillPressed) ||
       hitTestCalendarDay(pt, state.cells) !== null
     ) {
-      canvas.style.cursor = 'pointer';
+      setCanvasCursor('pointer');
     } else {
-      canvas.style.cursor = 'default';
+      setCanvasCursor('default');
     }
   };
 
@@ -190,6 +229,7 @@ function init(): void {
         }
       }
 
+      ensureCellsFresh();
       syncCanvasScale();
       renderPopup(ctx, currentDpr, state);
 
@@ -227,7 +267,6 @@ function init(): void {
       );
     }
     state.today = getLocalToday();
-    state.cells = buildMonthCells(state.viewYear, state.viewMonth);
     state.hoveredDay = null;
     state.glitter = null;
     scheduleDraw();
@@ -248,7 +287,7 @@ function init(): void {
     state.today = nowToday;
     state.viewYear = nowToday.year;
     state.viewMonth = nowToday.month;
-    state.cells = buildMonthCells(state.viewYear, state.viewMonth);
+    ensureCellsFresh();
     state.selectedDate = { ...nowToday };
 
     const todayCell = findCellByDay(state.cells, nowToday.day);
@@ -266,12 +305,15 @@ function init(): void {
 
   canvas.addEventListener('pointermove', (e: PointerEvent) => {
     if (drag.active && drag.winReady) {
-      const nextX = drag.startWinX + (e.screenX - drag.startScreenX);
-      const nextY = drag.startWinY + (e.screenY - drag.startScreenY);
-      void window.windowAPI.setWindowPosition(nextX, nextY);
+      pendingDragPos = {
+        x: drag.startWinX + (e.screenX - drag.startScreenX),
+        y: drag.startWinY + (e.screenY - drag.startScreenY),
+      };
+      scheduleDragFlush();
       return;
     }
 
+    ensureCellsFresh();
     const pt = getCanvasPoint(canvas, e);
     updateIgnoreMouse(pt);
 
@@ -326,7 +368,15 @@ function init(): void {
       }
     }
 
-    updateCursor(pt);
+    setCanvasCursor(
+      nextCloseHovered ||
+        nextPrevHovered ||
+        nextNextHovered ||
+        nextPillHovered ||
+        nextHoveredDay !== null
+        ? 'pointer'
+        : 'default'
+    );
     if (dirty) {
       scheduleDraw();
     }
@@ -376,6 +426,7 @@ function init(): void {
       return;
     }
 
+    ensureCellsFresh();
     const day = hitTestCalendarDay(pt, state.cells);
     if (day !== null) {
       activePressTarget = 'day';
@@ -410,6 +461,11 @@ function init(): void {
     const pt = getCanvasPoint(canvas, e);
 
     if (drag.active && drag.pointerId === e.pointerId) {
+      if (dragRafId !== null) {
+        cancelAnimationFrame(dragRafId);
+        dragRafId = null;
+      }
+      pendingDragPos = null;
       if (drag.winReady && !isCancel) {
         const nextX = drag.startWinX + (e.screenX - drag.startScreenX);
         const nextY = drag.startWinY + (e.screenY - drag.startScreenY);
@@ -478,6 +534,7 @@ function init(): void {
     }
 
     if (activePressTarget === 'day') {
+      ensureCellsFresh();
       const targetDay = pressedDay;
       const releasedDay = !isCancel ? hitTestCalendarDay(pt, state.cells) : null;
       activePressTarget = null;
@@ -507,11 +564,12 @@ function init(): void {
       if (canvas.hasPointerCapture(e.pointerId)) {
         canvas.releasePointerCapture(e.pointerId);
       }
-      scheduleDraw();
       updateCursor(pt);
       updateIgnoreMouse(pt);
       if (shouldTrigger) {
         onPillClick();
+      } else {
+        scheduleDraw();
       }
     }
   };
@@ -549,7 +607,7 @@ function init(): void {
       state.hoveredDay = null;
       dirty = true;
     }
-    canvas.style.cursor = 'default';
+    setCanvasCursor('default');
     if (dirty) {
       scheduleDraw();
     }

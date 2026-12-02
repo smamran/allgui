@@ -7,6 +7,46 @@
 extern "C" {
 #endif
 
+typedef struct CguiRenderCache {
+    bool initialized;
+    bool staticValid;
+    GpBitmap *cachedLogoPtr;
+    void *staticBits;
+    size_t staticByteSize;
+
+    /* Pre-baked sprites (32bppPARGB) */
+    GpBitmap *bakedWatermark;
+    REAL watermarkX;
+    REAL watermarkY;
+    REAL watermarkW;
+    REAL watermarkH;
+    GpBitmap *pillShadowNormal;
+    GpBitmap *pillShadowPressed;
+    GpBitmap *glitterGlowSprite;
+    GpImageAttributes *alphaAttrs;
+
+    /* Cached GDI+ fonts, formats, paths, and reusable brushes/pens */
+    GpFontFamily *segoeFamily;
+    GpFontFamily *segoeSemiFamily;
+    GpFont *monthFont;
+    GpFont *yearFont;
+    GpFont *weekdayFont;
+    GpFont *dayRegFont;
+    GpFont *dayBoldFont;
+    GpFont *pillFont;
+    GpStringFormat *fmtCenter;
+    GpStringFormat *fmtFarCenter;
+    GpSolidFill *dynBrush;
+    GpSolidFill *whiteBrush;
+    GpSolidFill *headerShadowBrush;
+    GpSolidFill *dayRegBrush;
+    GpSolidFill *sunBrush;
+    GpSolidFill *pillTextBrush;
+    GpPen *dynPen;
+    GpPath *bodyClipPath;
+    GpPath *reusablePath;
+} CguiRenderCache;
+
 typedef struct RenderSurface {
     HDC memDC;
     HBITMAP dibBitmap;
@@ -16,6 +56,7 @@ typedef struct RenderSurface {
     GpGraphics *graphics;
     int width;
     int height;
+    CguiRenderCache cache;
 } RenderSurface;
 
 /* Allocates a 32-bit top-down premultiplied ARGB DIB section and GDI+ context. */

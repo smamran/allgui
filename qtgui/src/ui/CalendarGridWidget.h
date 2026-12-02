@@ -2,6 +2,7 @@
 
 #include <QDate>
 #include <QElapsedTimer>
+#include <QPixmap>
 #include <QTimer>
 #include <QVector>
 #include <QWidget>
@@ -82,6 +83,7 @@ private:
     void setMonthYearInternal(int year, int month, bool syncSelection);
     void startGlitterBurst();
     void paintWeekdayHeaders(QPainter& painter) const;
+    void ensureWeekdayCache(qreal dpr) const;
     void paintDaysGrid(QPainter& painter) const;
     void paintGlitterGlow(QPainter& painter, const QRectF& todayPill) const;
     void paintGlitterShimmer(QPainter& painter, const QRectF& todayPill) const;
@@ -98,4 +100,7 @@ private:
     qreal m_glitterProgress = 0.0;
     qreal m_glitterAlpha = 0.0;
     QVector<GlitterSparkle> m_sparkles;
+    mutable QPixmap m_weekdayCache;
+    mutable QSize m_cachedWeekdaySize;
+    mutable qreal m_cachedWeekdayDpr = 0.0;
 };

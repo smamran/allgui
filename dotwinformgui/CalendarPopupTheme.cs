@@ -241,6 +241,24 @@ internal static class CalendarPopupTheme
         return path;
     }
 
+    public static void ResetRoundedRectPath(GraphicsPath path, RectangleF rect, float radius)
+    {
+        path.Reset();
+        float r = Math.Max(0f, Math.Min(radius, Math.Min(rect.Width, rect.Height) / 2f));
+        if (r <= 0.01f)
+        {
+            path.AddRectangle(rect);
+            return;
+        }
+
+        float d = r * 2f;
+        path.AddArc(rect.Left, rect.Top, d, d, 180f, 90f);
+        path.AddArc(rect.Right - d, rect.Top, d, d, 270f, 90f);
+        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0f, 90f);
+        path.AddArc(rect.Left, rect.Bottom - d, d, d, 90f, 90f);
+        path.CloseFigure();
+    }
+
     public static GraphicsPath CreateTopRoundedRectPath(RectangleF rect, float radius)
     {
         var path = new GraphicsPath();

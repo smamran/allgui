@@ -17,6 +17,9 @@ namespace DotGui
     /// </summary>
     public class CalendarPopupForm : Form
     {
+        private const float PillShadowPadX = 16f;
+        private const float PillShadowPadY = 8f;
+
         private LayeredRenderer _renderer;
         private Font _pillFont;
         private Font _monthFont;
@@ -25,11 +28,23 @@ namespace DotGui
         private Font _dayFont;
         private Font _dayBoldFont;
         private Bitmap _watermarkBitmap;
+        private Bitmap _pillShadowNormal;
+        private Bitmap _pillShadowPressed;
+        private StringFormat _centerFormat;
+        private StringFormat _farCenterFormat;
+        private SolidBrush _headerShadowBrush;
+        private SolidBrush _headerTextBrush;
+        private SolidBrush _pillTextBrush;
+        private SolidBrush _reusableBrush;
+        private Pen _reusablePen;
+        private GraphicsPath _reusablePath;
         private Icon _ownedIcon;
-        private Timer _hoverTimer;
-        private Timer _glitterTimer;
+        private Timer _animationTimer;
         private readonly Stopwatch _hoverStopwatch = new Stopwatch();
         private readonly CalendarGlitterEffect _glitterEffect = new CalendarGlitterEffect();
+        private bool _hoverAnimActive;
+        private bool _highResTimerActive;
+        private bool _suppressRedraw;
 
         private string _actionButtonText = "Today";
 
@@ -92,28 +107,36 @@ namespace DotGui
             _dayFont = CreateSemiboldOrBoldFont(10.5f, FontStyle.Regular);
             _dayBoldFont = CreateSegoeFont(10.5f, FontStyle.Bold);
             _watermarkBitmap = TryLoadWatermarkBitmap();
+            _pillShadowNormal = CreatePillShadowSprite(false);
+            _pillShadowPressed = CreatePillShadowSprite(true);
+
+            _centerFormat = new StringFormat(StringFormatFlags.NoWrap)
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center
+            };
+            _farCenterFormat = new StringFormat(StringFormatFlags.NoWrap)
+            {
+                Alignment = StringAlignment.Far,
+                LineAlignment = StringAlignment.Center
+            };
+            _headerShadowBrush = new SolidBrush(CalendarPopupTheme.HeaderTextShadowColor);
+            _headerTextBrush = new SolidBrush(CalendarPopupTheme.HeaderTextColor);
+            _pillTextBrush = new SolidBrush(CalendarPopupTheme.PillTextColor);
+            _reusableBrush = new SolidBrush(Color.White);
+            _reusablePen = new Pen(Color.White, 1.0f);
+            _reusablePath = new GraphicsPath();
 
             DateTime today = DateTime.Today;
             _displayYear = today.Year;
             _displayMonth = today.Month;
             _selectedDate = today;
 
-            _hoverTimer = new Timer
+            _animationTimer = new Timer
             {
-                Interval = 15
+                Interval = CalendarPopupTheme.GlitterFrameIntervalMs
             };
-            _hoverTimer.Tick += OnHoverTimerTick;
-
-            _glitterTimer = new Timer
-            {
-                Interval = CalendarGlitterThemeInterval()
-            };
-            _glitterTimer.Tick += OnGlitterTimerTick;
-        }
-
-        private static int CalendarGlitterThemeInterval()
-        {
-            return CalendarPopupTheme.GlitterFrameIntervalMs;
+            _animationTimer.Tick += OnAnimationTimerTick;
         }
 
         /// <summary>
@@ -194,19 +217,19 @@ namespace DotGui
                     return true;
 
                 case Keys.Left:
-                    NavigateMonth(-1);
+                    NavigateMonth(-1, true);
                     return true;
 
                 case Keys.Right:
-                    NavigateMonth(1);
+                    NavigateMonth(1, true);
                     return true;
 
                 case Keys.Up:
-                    NavigateYear(1);
+                    NavigateYear(1, true);
                     return true;
 
                 case Keys.Down:
-                    NavigateYear(-1);
+                    NavigateYear(-1, true);
                     return true;
 
                 case Keys.Space:
@@ -282,9 +305,16 @@ namespace DotGui
         /// </summary>
         protected virtual void PaintContent(Graphics g, RectangleF contentRect)
         {
+            PaintDayGrid(g);
+        }
+
+        /// <summary>
+        /// Renders static content baked once into the cached chrome buffer.
+        /// </summary>
+        protected virtual void PaintStaticContent(Graphics g, RectangleF contentRect)
+        {
             PaintWeekdayHeader(g);
             PaintGridDivider(g);
-            PaintDayGrid(g);
         }
 
         /// <summary>
@@ -315,7 +345,7 @@ namespace DotGui
 
             RectangleF todayPillRect = GetDayPillRectForDate(today.Year, today.Month, today.Day);
             _glitterEffect.Start(todayPillRect);
-            _glitterTimer.Start();
+            SyncAnimationTimer();
 
             Redraw();
             ActionButtonClicked?.Invoke(this, EventArgs.Empty);
@@ -327,19 +357,31 @@ namespace DotGui
         protected void Redraw()
         {
             if (_renderer == null || !IsHandleCreated || IsDisposed) return;
-            _renderer.RenderAndCommit(Handle, null, PaintPopup);
+            if (_suppressRedraw) return;
+            _renderer.RenderCachedAndCommit(Handle, null, PaintStaticChrome, PaintDynamicOverlay);
         }
 
         /// <summary>
-        /// Renders the complete popup visual tree into the supplied high-quality Graphics context.
+        /// Renders the complete popup visual tree into the supplied Graphics context.
         /// </summary>
         internal void PaintPopup(Graphics g)
         {
+            PaintStaticChrome(g);
+            PaintDynamicOverlay(g);
+        }
+
+        private void PaintStaticChrome(Graphics g)
+        {
             PaintCardShadow(g);
             PaintMainBody(g);
-            PaintContent(g, CalendarPopupTheme.ContentRect);
+            PaintStaticContent(g, CalendarPopupTheme.ContentRect);
             PaintHeader(g);
             PaintRingsAndGrommets(g);
+        }
+
+        private void PaintDynamicOverlay(Graphics g)
+        {
+            PaintContent(g, CalendarPopupTheme.ContentRect);
             PaintHeaderControls(g);
             PaintCloseButton(g);
             PaintActionPill(g);
@@ -430,34 +472,9 @@ namespace DotGui
             if (_watermarkBitmap == null) return;
 
             float size = CalendarPopupTheme.WatermarkSize;
-            var destRect = new Rectangle(
-                (int)Math.Round(CalendarPopupTheme.WatermarkCenter.X - size * 0.5f),
-                (int)Math.Round(CalendarPopupTheme.WatermarkCenter.Y - size * 0.5f),
-                (int)Math.Round(size),
-                (int)Math.Round(size));
-
-            var matrix = new ColorMatrix
-            {
-                Matrix00 = 1f,
-                Matrix11 = 1f,
-                Matrix22 = 1f,
-                Matrix33 = CalendarPopupTheme.WatermarkOpacity,
-                Matrix44 = 1f
-            };
-
-            using (var attrs = new ImageAttributes())
-            {
-                attrs.SetColorMatrix(matrix, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
-                g.DrawImage(
-                    _watermarkBitmap,
-                    destRect,
-                    0,
-                    0,
-                    _watermarkBitmap.Width,
-                    _watermarkBitmap.Height,
-                    GraphicsUnit.Pixel,
-                    attrs);
-            }
+            float dstX = (float)Math.Round(CalendarPopupTheme.WatermarkCenter.X - size * 0.5f);
+            float dstY = (float)Math.Round(CalendarPopupTheme.WatermarkCenter.Y - size * 0.5f);
+            g.DrawImage(_watermarkBitmap, dstX, dstY);
         }
 
         private void PaintHeaderControls(Graphics g)
@@ -470,60 +487,41 @@ namespace DotGui
                 .ToUpperInvariant();
             string yearText = _displayYear.ToString(CultureInfo.InvariantCulture);
 
-            using (var monthFormat = new StringFormat(StringFormatFlags.NoWrap)
-            {
-                Alignment = StringAlignment.Center,
-                LineAlignment = StringAlignment.Center
-            })
-            {
-                DrawShadowedText(
-                    g,
-                    monthName,
-                    _monthFont,
-                    CalendarPopupTheme.HeaderTextColor,
-                    CalendarPopupTheme.HeaderTextShadowColor,
-                    CalendarPopupTheme.MonthLabelRect,
-                    monthFormat);
-            }
+            DrawShadowedText(
+                g,
+                monthName,
+                _monthFont,
+                _headerTextBrush,
+                _headerShadowBrush,
+                CalendarPopupTheme.MonthLabelRect,
+                _centerFormat);
 
-            using (var yearFormat = new StringFormat(StringFormatFlags.NoWrap)
-            {
-                Alignment = StringAlignment.Far,
-                LineAlignment = StringAlignment.Center
-            })
-            {
-                DrawShadowedText(
-                    g,
-                    yearText,
-                    _yearFont,
-                    CalendarPopupTheme.HeaderTextColor,
-                    CalendarPopupTheme.HeaderTextShadowColor,
-                    CalendarPopupTheme.YearLabelRect,
-                    yearFormat);
-            }
+            DrawShadowedText(
+                g,
+                yearText,
+                _yearFont,
+                _headerTextBrush,
+                _headerShadowBrush,
+                CalendarPopupTheme.YearLabelRect,
+                _farCenterFormat);
         }
 
         private static void DrawShadowedText(
             Graphics g,
             string text,
             Font font,
-            Color textColor,
-            Color shadowColor,
+            Brush textBrush,
+            Brush shadowBrush,
             RectangleF bounds,
             StringFormat format)
         {
             RectangleF shadowBounds = bounds;
             shadowBounds.Offset(0f, 1.0f);
-
-            using (var shadowBrush = new SolidBrush(shadowColor))
-            using (var textBrush = new SolidBrush(textColor))
-            {
-                g.DrawString(text, font, shadowBrush, shadowBounds, format);
-                g.DrawString(text, font, textBrush, bounds, format);
-            }
+            g.DrawString(text, font, shadowBrush, shadowBounds, format);
+            g.DrawString(text, font, textBrush, bounds, format);
         }
 
-        private static void PaintNavArrowButton(
+        private void PaintNavArrowButton(
             Graphics g,
             RectangleF rc,
             int direction,
@@ -534,23 +532,18 @@ namespace DotGui
 
             if (isPressedVisual)
             {
-                using (var fillBrush = new SolidBrush(CalendarPopupTheme.NavPressedFill))
-                {
-                    g.FillEllipse(fillBrush, rc);
-                }
+                _reusableBrush.Color = CalendarPopupTheme.NavPressedFill;
+                g.FillEllipse(_reusableBrush, rc);
             }
             else if (isHovered)
             {
-                using (var fillBrush = new SolidBrush(CalendarPopupTheme.NavHoverFill))
-                {
-                    g.FillEllipse(fillBrush, rc);
-                }
+                _reusableBrush.Color = CalendarPopupTheme.NavHoverFill;
+                g.FillEllipse(_reusableBrush, rc);
 
                 var borderRect = new RectangleF(rc.Left + 0.5f, rc.Top + 0.5f, rc.Width - 1.0f, rc.Height - 1.0f);
-                using (var borderPen = new Pen(CalendarPopupTheme.NavHoverBorder, 1.0f))
-                {
-                    g.DrawEllipse(borderPen, borderRect);
-                }
+                _reusablePen.Color = CalendarPopupTheme.NavHoverBorder;
+                _reusablePen.Width = 1.0f;
+                g.DrawEllipse(_reusablePen, borderRect);
             }
 
             int glyphAlpha = isPressedVisual ? 250 : (isHovered ? 245 : 210);
@@ -575,13 +568,15 @@ namespace DotGui
                     new PointF(cx - halfW, cy + halfH)
                 };
 
-            using (var glyphPen = new Pen(Color.FromArgb(glyphAlpha, 255, 255, 255), 2.0f))
-            {
-                glyphPen.StartCap = LineCap.Round;
-                glyphPen.EndCap = LineCap.Round;
-                glyphPen.LineJoin = LineJoin.Round;
-                g.DrawLines(glyphPen, chevron);
-            }
+            _reusablePen.Color = Color.FromArgb(glyphAlpha, 255, 255, 255);
+            _reusablePen.Width = 2.0f;
+            _reusablePen.StartCap = LineCap.Round;
+            _reusablePen.EndCap = LineCap.Round;
+            _reusablePen.LineJoin = LineJoin.Round;
+            g.DrawLines(_reusablePen, chevron);
+            _reusablePen.StartCap = LineCap.Flat;
+            _reusablePen.EndCap = LineCap.Flat;
+            _reusablePen.LineJoin = LineJoin.Miter;
         }
 
         private void PaintWeekdayHeader(Graphics g)
@@ -626,107 +621,86 @@ namespace DotGui
             int firstDayColumn = (int)new DateTime(_displayYear, _displayMonth, 1).DayOfWeek;
             bool isCurrentMonth = (_displayYear == today.Year && _displayMonth == today.Month);
 
-            using (var format = new StringFormat(StringFormatFlags.NoWrap)
+            for (int day = 1; day <= daysInMonth; day++)
             {
-                Alignment = StringAlignment.Center,
-                LineAlignment = StringAlignment.Center
-            })
-            {
-                for (int day = 1; day <= daysInMonth; day++)
+                int cellIndex = firstDayColumn + (day - 1);
+                int row = cellIndex / CalendarPopupTheme.GridColumns;
+                int col = cellIndex % CalendarPopupTheme.GridColumns;
+                RectangleF pillRect = GetDayPillRect(row, col);
+
+                bool isSunday = (col == 0);
+                bool isToday = isCurrentMonth && (day == today.Day);
+                bool isSelected = (_displayYear == _selectedDate.Year
+                                   && _displayMonth == _selectedDate.Month
+                                   && day == _selectedDate.Day);
+                bool isHovered = (_hoveredDay == day);
+
+                if (isToday)
                 {
-                    int cellIndex = firstDayColumn + (day - 1);
-                    int row = cellIndex / CalendarPopupTheme.GridColumns;
-                    int col = cellIndex % CalendarPopupTheme.GridColumns;
-                    RectangleF pillRect = GetDayPillRect(row, col);
+                    int fillAlpha = isSelected ? 54 : (isHovered ? 42 : 30);
+                    int borderAlpha = isSelected ? 245 : (isHovered ? 220 : 185);
+                    float borderWidth = isSelected ? 1.8f : 1.5f;
 
-                    bool isSunday = (col == 0);
-                    bool isToday = isCurrentMonth && (day == today.Day);
-                    bool isSelected = (_displayYear == _selectedDate.Year
-                                       && _displayMonth == _selectedDate.Month
-                                       && day == _selectedDate.Day);
-                    bool isHovered = (_hoveredDay == day);
+                    CalendarPopupTheme.ResetRoundedRectPath(
+                        _reusablePath,
+                        pillRect,
+                        CalendarPopupTheme.DayCellPillRadius);
+                    _reusableBrush.Color = Color.FromArgb(fillAlpha, CalendarPopupTheme.TodayAccentColor);
+                    g.FillPath(_reusableBrush, _reusablePath);
 
-                    if (isToday)
+                    _reusablePen.Color = Color.FromArgb(borderAlpha, CalendarPopupTheme.TodayAccentColor);
+                    _reusablePen.Width = borderWidth;
+                    g.DrawPath(_reusablePen, _reusablePath);
+
+                    if (_glitterEffect.IsActive)
                     {
-                        int fillAlpha = isSelected ? 54 : (isHovered ? 42 : 30);
-                        int borderAlpha = isSelected ? 245 : (isHovered ? 220 : 185);
-                        float borderWidth = isSelected ? 1.8f : 1.5f;
-
-                        using (GraphicsPath pillPath = CalendarPopupTheme.CreateRoundedRectPath(
-                            pillRect,
-                            CalendarPopupTheme.DayCellPillRadius))
-                        {
-                            using (var fillBrush = new SolidBrush(Color.FromArgb(fillAlpha, CalendarPopupTheme.TodayAccentColor)))
-                            {
-                                g.FillPath(fillBrush, pillPath);
-                            }
-
-                            using (var borderPen = new Pen(Color.FromArgb(borderAlpha, CalendarPopupTheme.TodayAccentColor), borderWidth))
-                            {
-                                g.DrawPath(borderPen, pillPath);
-                            }
-                        }
-
-                        if (_glitterEffect.IsActive)
-                        {
-                            _glitterEffect.PaintGlowAndShimmer(g);
-                        }
-                    }
-                    else if (isSelected)
-                    {
-                        Color fillColor = isHovered
-                            ? Color.FromArgb(40, 255, 255, 255)
-                            : CalendarPopupTheme.SelectedDayFill;
-                        Color borderColor = isHovered
-                            ? Color.FromArgb(155, 255, 255, 255)
-                            : CalendarPopupTheme.SelectedDayBorder;
-
-                        using (GraphicsPath pillPath = CalendarPopupTheme.CreateRoundedRectPath(
-                            pillRect,
-                            CalendarPopupTheme.DayCellPillRadius))
-                        {
-                            using (var fillBrush = new SolidBrush(fillColor))
-                            {
-                                g.FillPath(fillBrush, pillPath);
-                            }
-
-                            using (var borderPen = new Pen(borderColor, 1.35f))
-                            {
-                                g.DrawPath(borderPen, pillPath);
-                            }
-                        }
-                    }
-                    else if (isHovered)
-                    {
-                        Color fillColor = isSunday ? CalendarPopupTheme.SundayHoverFill : CalendarPopupTheme.DayHoverFill;
-                        Color borderColor = isSunday ? CalendarPopupTheme.SundayHoverBorder : CalendarPopupTheme.DayHoverBorder;
-
-                        using (GraphicsPath pillPath = CalendarPopupTheme.CreateRoundedRectPath(
-                            pillRect,
-                            CalendarPopupTheme.DayCellPillRadius))
-                        {
-                            using (var fillBrush = new SolidBrush(fillColor))
-                            {
-                                g.FillPath(fillBrush, pillPath);
-                            }
-
-                            using (var borderPen = new Pen(borderColor, 1.0f))
-                            {
-                                g.DrawPath(borderPen, pillPath);
-                            }
-                        }
-                    }
-
-                    Color textColor = isToday
-                        ? CalendarPopupTheme.TodayTextColor
-                        : (isSunday ? CalendarPopupTheme.SundayTextColor : CalendarPopupTheme.DayTextColor);
-                    Font font = (isToday || isSelected) ? _dayBoldFont : _dayFont;
-
-                    using (var textBrush = new SolidBrush(textColor))
-                    {
-                        g.DrawString(day.ToString(CultureInfo.InvariantCulture), font, textBrush, pillRect, format);
+                        _glitterEffect.PaintGlowAndShimmer(g);
                     }
                 }
+                else if (isSelected)
+                {
+                    Color fillColor = isHovered
+                        ? Color.FromArgb(40, 255, 255, 255)
+                        : CalendarPopupTheme.SelectedDayFill;
+                    Color borderColor = isHovered
+                        ? Color.FromArgb(155, 255, 255, 255)
+                        : CalendarPopupTheme.SelectedDayBorder;
+
+                    CalendarPopupTheme.ResetRoundedRectPath(
+                        _reusablePath,
+                        pillRect,
+                        CalendarPopupTheme.DayCellPillRadius);
+                    _reusableBrush.Color = fillColor;
+                    g.FillPath(_reusableBrush, _reusablePath);
+
+                    _reusablePen.Color = borderColor;
+                    _reusablePen.Width = 1.35f;
+                    g.DrawPath(_reusablePen, _reusablePath);
+                }
+                else if (isHovered)
+                {
+                    Color fillColor = isSunday ? CalendarPopupTheme.SundayHoverFill : CalendarPopupTheme.DayHoverFill;
+                    Color borderColor = isSunday ? CalendarPopupTheme.SundayHoverBorder : CalendarPopupTheme.DayHoverBorder;
+
+                    CalendarPopupTheme.ResetRoundedRectPath(
+                        _reusablePath,
+                        pillRect,
+                        CalendarPopupTheme.DayCellPillRadius);
+                    _reusableBrush.Color = fillColor;
+                    g.FillPath(_reusableBrush, _reusablePath);
+
+                    _reusablePen.Color = borderColor;
+                    _reusablePen.Width = 1.0f;
+                    g.DrawPath(_reusablePen, _reusablePath);
+                }
+
+                Color textColor = isToday
+                    ? CalendarPopupTheme.TodayTextColor
+                    : (isSunday ? CalendarPopupTheme.SundayTextColor : CalendarPopupTheme.DayTextColor);
+                Font font = (isToday || isSelected) ? _dayBoldFont : _dayFont;
+
+                _reusableBrush.Color = textColor;
+                g.DrawString(day.ToString(CultureInfo.InvariantCulture), font, _reusableBrush, pillRect, _centerFormat);
             }
 
             if (isCurrentMonth && _glitterEffect.IsActive)
@@ -945,23 +919,18 @@ namespace DotGui
 
             if (isPressedVisual)
             {
-                using (var fillBrush = new SolidBrush(CalendarPopupTheme.ClosePressedFill))
-                {
-                    g.FillEllipse(fillBrush, rc);
-                }
+                _reusableBrush.Color = CalendarPopupTheme.ClosePressedFill;
+                g.FillEllipse(_reusableBrush, rc);
             }
             else if (_isCloseHovered)
             {
-                using (var fillBrush = new SolidBrush(CalendarPopupTheme.CloseHoverFill))
-                {
-                    g.FillEllipse(fillBrush, rc);
-                }
+                _reusableBrush.Color = CalendarPopupTheme.CloseHoverFill;
+                g.FillEllipse(_reusableBrush, rc);
 
                 var borderRect = new RectangleF(rc.Left + 0.5f, rc.Top + 0.5f, rc.Width - 1.0f, rc.Height - 1.0f);
-                using (var borderPen = new Pen(CalendarPopupTheme.CloseHoverBorder, 1.0f))
-                {
-                    g.DrawEllipse(borderPen, borderRect);
-                }
+                _reusablePen.Color = CalendarPopupTheme.CloseHoverBorder;
+                _reusablePen.Width = 1.0f;
+                g.DrawEllipse(_reusablePen, borderRect);
             }
 
             int glyphAlpha = isPressedVisual ? 245 : (_isCloseHovered ? 235 : 170);
@@ -972,13 +941,14 @@ namespace DotGui
             float y1 = rc.Top + CalendarPopupTheme.CloseGlyphInset + offsetY;
             float y2 = rc.Bottom - CalendarPopupTheme.CloseGlyphInset + offsetY;
 
-            using (var glyphPen = new Pen(Color.FromArgb(glyphAlpha, 255, 255, 255), CalendarPopupTheme.CloseGlyphStroke))
-            {
-                glyphPen.StartCap = LineCap.Round;
-                glyphPen.EndCap = LineCap.Round;
-                g.DrawLine(glyphPen, x1, y1, x2, y2);
-                g.DrawLine(glyphPen, x2, y1, x1, y2);
-            }
+            _reusablePen.Color = Color.FromArgb(glyphAlpha, 255, 255, 255);
+            _reusablePen.Width = CalendarPopupTheme.CloseGlyphStroke;
+            _reusablePen.StartCap = LineCap.Round;
+            _reusablePen.EndCap = LineCap.Round;
+            g.DrawLine(_reusablePen, x1, y1, x2, y2);
+            g.DrawLine(_reusablePen, x2, y1, x1, y2);
+            _reusablePen.StartCap = LineCap.Flat;
+            _reusablePen.EndCap = LineCap.Flat;
         }
 
         private void PaintActionPill(Graphics g)
@@ -990,32 +960,11 @@ namespace DotGui
                 pill.Offset(0f, CalendarPopupTheme.PillPressOffsetY);
             }
 
-            // 1. Multi-layer drop shadow underneath
-            int layers = isPressedVisual ? 8 : 13;
-            float maxSpread = isPressedVisual ? 7.0f : 13.0f;
-            float offsetY = isPressedVisual ? 3.0f : 7.0f;
-            double baseAlpha = isPressedVisual ? 24.0 : 28.0;
-
-            for (int i = layers; i >= 1; i--)
+            // 1. Pre-baked drop shadow sprite underneath
+            Bitmap shadowSprite = isPressedVisual ? _pillShadowPressed : _pillShadowNormal;
+            if (shadowSprite != null)
             {
-                double ratio = i / (double)layers;
-                float spread = (float)(maxSpread * ratio);
-                int alpha = (int)Math.Round(Math.Pow(1.0 - ratio, 2.0) * baseAlpha);
-                if (alpha <= 0) continue;
-
-                RectangleF shadowRect = RectangleF.FromLTRB(
-                    pill.Left - 0.75f * spread,
-                    pill.Top - 0.35f * spread + offsetY,
-                    pill.Right + 0.75f * spread,
-                    pill.Bottom + spread + offsetY);
-
-                float shadowRadius = CalendarPopupTheme.PillRadius + 0.5f * spread;
-
-                using (GraphicsPath shadowPath = CalendarPopupTheme.CreateRoundedRectPath(shadowRect, shadowRadius))
-                using (var shadowBrush = new SolidBrush(Color.FromArgb(alpha, 0, 0, 0)))
-                {
-                    g.FillPath(shadowBrush, shadowPath);
-                }
+                g.DrawImage(shadowSprite, pill.Left - PillShadowPadX, pill.Top - PillShadowPadY);
             }
 
             // 2. Pill body gradient fill
@@ -1036,7 +985,7 @@ namespace DotGui
                 stop100 = CalendarPopupTheme.LerpColor(CalendarPopupTheme.PillNormalStop100, CalendarPopupTheme.PillHoverStop100, _pillHoverProgress);
             }
 
-            using (GraphicsPath pillPath = CalendarPopupTheme.CreateRoundedRectPath(pill, CalendarPopupTheme.PillRadius))
+            CalendarPopupTheme.ResetRoundedRectPath(_reusablePath, pill, CalendarPopupTheme.PillRadius);
             using (var fillBrush = new LinearGradientBrush(
                 new PointF(pill.Left, pill.Top),
                 new PointF(pill.Left, pill.Bottom),
@@ -1049,13 +998,13 @@ namespace DotGui
                     Positions = new[] { 0.00f, 0.48f, 1.00f },
                     Colors = new[] { stop0, stop48, stop100 }
                 };
-                g.FillPath(fillBrush, pillPath);
+                g.FillPath(fillBrush, _reusablePath);
             }
 
             // 3. Top inner specular rim (1px inset, 1.4px stroke)
             int specAlpha = isPressedVisual ? 80 : 145;
             var specRect = new RectangleF(pill.Left + 1.0f, pill.Top + 1.0f, pill.Width - 2.0f, pill.Height - 2.0f);
-            using (GraphicsPath specPath = CalendarPopupTheme.CreateRoundedRectPath(specRect, CalendarPopupTheme.PillRadius - 1.0f))
+            CalendarPopupTheme.ResetRoundedRectPath(_reusablePath, specRect, CalendarPopupTheme.PillRadius - 1.0f);
             using (var specBrush = new LinearGradientBrush(
                 new PointF(specRect.Left, specRect.Top),
                 new PointF(specRect.Left, specRect.Bottom),
@@ -1076,30 +1025,21 @@ namespace DotGui
 
                 using (var specPen = new Pen(specBrush, 1.4f))
                 {
-                    g.DrawPath(specPen, specPath);
+                    g.DrawPath(specPen, _reusablePath);
                 }
             }
 
             // 4. Outer border (1.0px RGBA(130, 78, 0, 110))
             var borderRect = new RectangleF(pill.Left + 0.5f, pill.Top + 0.5f, pill.Width - 1.0f, pill.Height - 1.0f);
-            using (GraphicsPath borderPath = CalendarPopupTheme.CreateRoundedRectPath(borderRect, CalendarPopupTheme.PillRadius - 0.5f))
-            using (var borderPen = new Pen(CalendarPopupTheme.PillBorderColor, 1.0f))
-            {
-                g.DrawPath(borderPen, borderPath);
-            }
+            CalendarPopupTheme.ResetRoundedRectPath(_reusablePath, borderRect, CalendarPopupTheme.PillRadius - 0.5f);
+            _reusablePen.Color = CalendarPopupTheme.PillBorderColor;
+            _reusablePen.Width = 1.0f;
+            g.DrawPath(_reusablePen, _reusablePath);
 
             // 5. Centered label text (Segoe UI, 11pt DemiBold/Bold, #1F1500)
             if (!string.IsNullOrEmpty(_actionButtonText))
             {
-                using (var textBrush = new SolidBrush(CalendarPopupTheme.PillTextColor))
-                using (var format = new StringFormat(StringFormatFlags.NoWrap)
-                {
-                    Alignment = StringAlignment.Center,
-                    LineAlignment = StringAlignment.Center
-                })
-                {
-                    g.DrawString(_actionButtonText, _pillFont, textBrush, pill, format);
-                }
+                g.DrawString(_actionButtonText, _pillFont, _pillTextBrush, pill, _centerFormat);
             }
         }
 
@@ -1210,7 +1150,15 @@ namespace DotGui
 
             if (closeChanged || prevChanged || nextChanged || dayChanged || (_isPillPressed && pillChanged))
             {
-                Redraw();
+                if (!NativeMethods.PeekMessage(
+                    out NativeMethods.MSG nextMove,
+                    Handle,
+                    NativeMethods.WM_MOUSEMOVE,
+                    NativeMethods.WM_MOUSEMOVE,
+                    NativeMethods.PM_NOREMOVE))
+                {
+                    Redraw();
+                }
             }
         }
 
@@ -1283,11 +1231,17 @@ namespace DotGui
                 {
                     StartPillHoverAnimation();
                 }
-                Redraw();
 
                 if (shouldInvoke)
                 {
+                    _suppressRedraw = true;
                     OnActionButtonClick();
+                    _suppressRedraw = false;
+                    Redraw();
+                }
+                else
+                {
+                    Redraw();
                 }
             }
         }
@@ -1332,7 +1286,7 @@ namespace DotGui
             }
         }
 
-        private void NavigateMonth(int delta)
+        private void NavigateMonth(int delta, bool coalesce = false)
         {
             int targetYear = _displayYear;
             int targetMonth = _displayMonth + delta;
@@ -1349,16 +1303,36 @@ namespace DotGui
                 targetYear++;
             }
 
-            NavigateToMonthYear(targetYear, targetMonth);
+            NavigateToMonthYear(targetYear, targetMonth, coalesce);
         }
 
-        private void NavigateYear(int deltaYears)
+        private void NavigateYear(int deltaYears, bool coalesce = false)
         {
             int targetYear = Math.Max(1, Math.Min(9999, _displayYear + deltaYears));
-            NavigateToMonthYear(targetYear, _displayMonth);
+            NavigateToMonthYear(targetYear, _displayMonth, coalesce);
         }
 
-        private void NavigateToMonthYear(int targetYear, int targetMonth)
+        private bool HasQueuedNavKey()
+        {
+            if (!IsHandleCreated) return false;
+            if (!NativeMethods.PeekMessage(
+                out NativeMethods.MSG nextMsg,
+                Handle,
+                NativeMethods.WM_KEYDOWN,
+                NativeMethods.WM_KEYDOWN,
+                NativeMethods.PM_NOREMOVE))
+            {
+                return false;
+            }
+
+            int vk = nextMsg.wParam.ToInt32();
+            return vk == NativeMethods.VK_LEFT ||
+                   vk == NativeMethods.VK_RIGHT ||
+                   vk == NativeMethods.VK_UP ||
+                   vk == NativeMethods.VK_DOWN;
+        }
+
+        private void NavigateToMonthYear(int targetYear, int targetMonth, bool coalesce = false)
         {
             if (targetYear < 1 || targetYear > 9999 || targetMonth < 1 || targetMonth > 12)
             {
@@ -1384,10 +1358,13 @@ namespace DotGui
             if (_glitterEffect.IsActive && (_displayYear != today.Year || _displayMonth != today.Month))
             {
                 _glitterEffect.Stop();
-                _glitterTimer.Stop();
+                SyncAnimationTimer();
             }
 
-            Redraw();
+            if (!coalesce || !HasQueuedNavKey())
+            {
+                Redraw();
+            }
         }
 
         private void EnsureMouseLeaveTracking()
@@ -1405,39 +1382,76 @@ namespace DotGui
             _isTrackingMouseLeave = NativeMethods.TrackMouseEvent(ref tme);
         }
 
+        private void SyncAnimationTimer()
+        {
+            bool needAnim = !IsDisposed && (_hoverAnimActive || _glitterEffect.IsActive);
+            if (needAnim)
+            {
+                if (!_highResTimerActive)
+                {
+                    NativeMethods.timeBeginPeriod(1);
+                    _highResTimerActive = true;
+                }
+                if (!_animationTimer.Enabled)
+                {
+                    _animationTimer.Start();
+                }
+            }
+            else
+            {
+                if (_animationTimer != null && _animationTimer.Enabled)
+                {
+                    _animationTimer.Stop();
+                }
+                if (_highResTimerActive)
+                {
+                    NativeMethods.timeEndPeriod(1);
+                    _highResTimerActive = false;
+                }
+            }
+        }
+
         private void StartPillHoverAnimation()
         {
             _hoverAnimStart = _pillHoverProgress;
             _hoverAnimTarget = _isPillHovered ? 1.0f : 0.0f;
             _hoverStopwatch.Restart();
-            _hoverTimer.Start();
+            _hoverAnimActive = true;
+            SyncAnimationTimer();
         }
 
-        private void OnHoverTimerTick(object sender, EventArgs e)
+        private void OnAnimationTimerTick(object sender, EventArgs e)
         {
-            double elapsedMs = _hoverStopwatch.Elapsed.TotalMilliseconds;
-            float linearT = Math.Min(1.0f, (float)(elapsedMs / CalendarPopupTheme.HoverAnimationDurationMs));
-            float easedT = 1.0f - (1.0f - linearT) * (1.0f - linearT);
+            bool rendered = false;
 
-            _pillHoverProgress = _hoverAnimStart + (_hoverAnimTarget - _hoverAnimStart) * easedT;
-
-            if (linearT >= 1.0f)
+            if (_hoverAnimActive)
             {
-                _pillHoverProgress = _hoverAnimTarget;
-                _hoverTimer.Stop();
+                double elapsedMs = _hoverStopwatch.Elapsed.TotalMilliseconds;
+                float linearT = Math.Min(1.0f, (float)(elapsedMs / CalendarPopupTheme.HoverAnimationDurationMs));
+                float easedT = 1.0f - (1.0f - linearT) * (1.0f - linearT);
+
+                _pillHoverProgress = _hoverAnimStart + (_hoverAnimTarget - _hoverAnimStart) * easedT;
+
+                if (linearT >= 1.0f)
+                {
+                    _pillHoverProgress = _hoverAnimTarget;
+                    _hoverAnimActive = false;
+                }
+                rendered = true;
             }
 
-            Redraw();
-        }
-
-        private void OnGlitterTimerTick(object sender, EventArgs e)
-        {
-            if (!_glitterEffect.Update())
+            if (_glitterEffect.IsActive)
             {
-                _glitterTimer.Stop();
+                _glitterEffect.Update();
+                rendered = true;
             }
 
-            Redraw();
+            SyncAnimationTimer();
+
+            if (rendered)
+            {
+                Redraw();
+            }
         }
 
         private static RectangleF GetDayPillRect(int row, int col)
@@ -1651,7 +1665,40 @@ namespace DotGui
                     {
                         using (var loaded = new Bitmap(stream))
                         {
-                            return new Bitmap(loaded);
+                            int targetSize = (int)Math.Round(CalendarPopupTheme.WatermarkSize);
+                            var baked = new Bitmap(targetSize, targetSize, PixelFormat.Format32bppPArgb);
+                            baked.SetResolution(96f, 96f);
+
+                            using (Graphics wg = Graphics.FromImage(baked))
+                            using (var attrs = new ImageAttributes())
+                            {
+                                wg.Clear(Color.Transparent);
+                                wg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                                wg.CompositingMode = CompositingMode.SourceOver;
+                                wg.CompositingQuality = CompositingQuality.HighQuality;
+
+                                var matrix = new ColorMatrix
+                                {
+                                    Matrix00 = 1f,
+                                    Matrix11 = 1f,
+                                    Matrix22 = 1f,
+                                    Matrix33 = CalendarPopupTheme.WatermarkOpacity,
+                                    Matrix44 = 1f
+                                };
+                                attrs.SetColorMatrix(matrix, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
+
+                                wg.DrawImage(
+                                    loaded,
+                                    new Rectangle(0, 0, targetSize, targetSize),
+                                    0,
+                                    0,
+                                    loaded.Width,
+                                    loaded.Height,
+                                    GraphicsUnit.Pixel,
+                                    attrs);
+                            }
+
+                            return baked;
                         }
                     }
                 }
@@ -1662,6 +1709,52 @@ namespace DotGui
             }
 
             return null;
+        }
+
+        private static Bitmap CreatePillShadowSprite(bool pressed)
+        {
+            RectangleF pillTemplate = CalendarPopupTheme.PillRect;
+            int spriteW = (int)Math.Ceiling(pillTemplate.Width + PillShadowPadX * 2f);
+            int spriteH = (int)Math.Ceiling(pillTemplate.Height + 38f);
+            var bmp = new Bitmap(spriteW, spriteH, PixelFormat.Format32bppPArgb);
+            bmp.SetResolution(96f, 96f);
+
+            using (Graphics sg = Graphics.FromImage(bmp))
+            using (var shadowPath = new GraphicsPath())
+            using (var shadowBrush = new SolidBrush(Color.Black))
+            {
+                sg.SmoothingMode = SmoothingMode.AntiAlias;
+                sg.CompositingMode = CompositingMode.SourceOver;
+                sg.CompositingQuality = CompositingQuality.HighSpeed;
+                sg.Clear(Color.Transparent);
+
+                var basePill = new RectangleF(PillShadowPadX, PillShadowPadY, pillTemplate.Width, pillTemplate.Height);
+                int layers = pressed ? 8 : 13;
+                float maxSpread = pressed ? 7.0f : 13.0f;
+                float offsetY = pressed ? 3.0f : 7.0f;
+                double baseAlpha = pressed ? 24.0 : 28.0;
+
+                for (int i = layers; i >= 1; i--)
+                {
+                    double ratio = i / (double)layers;
+                    float spread = (float)(maxSpread * ratio);
+                    int alpha = (int)Math.Round(Math.Pow(1.0 - ratio, 2.0) * baseAlpha);
+                    if (alpha <= 0) continue;
+
+                    RectangleF shadowRect = RectangleF.FromLTRB(
+                        basePill.Left - 0.75f * spread,
+                        basePill.Top - 0.35f * spread + offsetY,
+                        basePill.Right + 0.75f * spread,
+                        basePill.Bottom + spread + offsetY);
+
+                    float shadowRadius = CalendarPopupTheme.PillRadius + 0.5f * spread;
+                    CalendarPopupTheme.ResetRoundedRectPath(shadowPath, shadowRect, shadowRadius);
+                    shadowBrush.Color = Color.FromArgb(alpha, 0, 0, 0);
+                    sg.FillPath(shadowBrush, shadowPath);
+                }
+            }
+
+            return bmp;
         }
 
         private static Icon TryLoadAppIcon()
@@ -1686,73 +1779,42 @@ namespace DotGui
         {
             if (disposing)
             {
-                if (_hoverTimer != null)
+                if (_animationTimer != null)
                 {
-                    _hoverTimer.Stop();
-                    _hoverTimer.Dispose();
-                    _hoverTimer = null;
+                    _animationTimer.Stop();
+                    _animationTimer.Tick -= OnAnimationTimerTick;
+                    _animationTimer.Dispose();
+                    _animationTimer = null;
                 }
 
-                if (_glitterTimer != null)
+                if (_highResTimerActive)
                 {
-                    _glitterTimer.Stop();
-                    _glitterTimer.Dispose();
-                    _glitterTimer = null;
+                    NativeMethods.timeEndPeriod(1);
+                    _highResTimerActive = false;
                 }
 
-                if (_pillFont != null)
-                {
-                    _pillFont.Dispose();
-                    _pillFont = null;
-                }
+                _glitterEffect.Dispose();
 
-                if (_monthFont != null)
-                {
-                    _monthFont.Dispose();
-                    _monthFont = null;
-                }
+                if (_pillShadowNormal != null) { _pillShadowNormal.Dispose(); _pillShadowNormal = null; }
+                if (_pillShadowPressed != null) { _pillShadowPressed.Dispose(); _pillShadowPressed = null; }
+                if (_centerFormat != null) { _centerFormat.Dispose(); _centerFormat = null; }
+                if (_farCenterFormat != null) { _farCenterFormat.Dispose(); _farCenterFormat = null; }
+                if (_headerShadowBrush != null) { _headerShadowBrush.Dispose(); _headerShadowBrush = null; }
+                if (_headerTextBrush != null) { _headerTextBrush.Dispose(); _headerTextBrush = null; }
+                if (_pillTextBrush != null) { _pillTextBrush.Dispose(); _pillTextBrush = null; }
+                if (_reusableBrush != null) { _reusableBrush.Dispose(); _reusableBrush = null; }
+                if (_reusablePen != null) { _reusablePen.Dispose(); _reusablePen = null; }
+                if (_reusablePath != null) { _reusablePath.Dispose(); _reusablePath = null; }
 
-                if (_yearFont != null)
-                {
-                    _yearFont.Dispose();
-                    _yearFont = null;
-                }
-
-                if (_weekdayFont != null)
-                {
-                    _weekdayFont.Dispose();
-                    _weekdayFont = null;
-                }
-
-                if (_dayFont != null)
-                {
-                    _dayFont.Dispose();
-                    _dayFont = null;
-                }
-
-                if (_dayBoldFont != null)
-                {
-                    _dayBoldFont.Dispose();
-                    _dayBoldFont = null;
-                }
-
-                if (_watermarkBitmap != null)
-                {
-                    _watermarkBitmap.Dispose();
-                    _watermarkBitmap = null;
-                }
-
-                if (_ownedIcon != null)
-                {
-                    _ownedIcon.Dispose();
-                    _ownedIcon = null;
-                }
-
-                if (_renderer != null)
-                {
-                    _renderer.Dispose();
-                    _renderer = null;
-                }
+                if (_pillFont != null) { _pillFont.Dispose(); _pillFont = null; }
+                if (_monthFont != null) { _monthFont.Dispose(); _monthFont = null; }
+                if (_yearFont != null) { _yearFont.Dispose(); _yearFont = null; }
+                if (_weekdayFont != null) { _weekdayFont.Dispose(); _weekdayFont = null; }
+                if (_dayFont != null) { _dayFont.Dispose(); _dayFont = null; }
+                if (_dayBoldFont != null) { _dayBoldFont.Dispose(); _dayBoldFont = null; }
+                if (_watermarkBitmap != null) { _watermarkBitmap.Dispose(); _watermarkBitmap = null; }
+                if (_ownedIcon != null) { _ownedIcon.Dispose(); _ownedIcon = null; }
+                if (_renderer != null) { _renderer.Dispose(); _renderer = null; }
             }
 
             base.Dispose(disposing);

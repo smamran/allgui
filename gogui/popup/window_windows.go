@@ -18,6 +18,7 @@ var (
 	user32   = windows.NewLazySystemDLL("user32.dll")
 	gdi32    = windows.NewLazySystemDLL("gdi32.dll")
 	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
+	winmm    = windows.NewLazySystemDLL("winmm.dll")
 
 	procSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
 	procSetProcessDPIAware            = user32.NewProc("SetProcessDPIAware")
@@ -31,6 +32,7 @@ var (
 	procDestroyWindow                 = user32.NewProc("DestroyWindow")
 	procPostQuitMessage               = user32.NewProc("PostQuitMessage")
 	procGetMessageW                   = user32.NewProc("GetMessageW")
+	procPeekMessageW                  = user32.NewProc("PeekMessageW")
 	procTranslateMessage              = user32.NewProc("TranslateMessage")
 	procDispatchMessageW              = user32.NewProc("DispatchMessageW")
 	procUpdateLayeredWindow           = user32.NewProc("UpdateLayeredWindow")
@@ -63,6 +65,9 @@ var (
 	procGetDeviceCaps      = gdi32.NewProc("GetDeviceCaps")
 
 	procGetModuleHandleW = kernel32.NewProc("GetModuleHandleW")
+
+	procTimeBeginPeriod = winmm.NewProc("timeBeginPeriod")
+	procTimeEndPeriod   = winmm.NewProc("timeEndPeriod")
 )
 
 const (
@@ -123,8 +128,11 @@ const (
 	smCxSmIcon = 49
 	smCySmIcon = 50
 
-	timerIDHover = 1
-	timerIDAnim  = 2
+	pmNoRemove = 0x0000
+	pmRemove   = 0x0001
+
+	timerIDFrame    = 1
+	frameIntervalMs = 15
 )
 
 type point struct {
@@ -252,11 +260,13 @@ type Window struct {
 
 	trackingLeave bool
 
-	animActive     bool
-	animStart      time.Time
-	animFrom       float64
-	animTo         float64
-	animLoopActive bool
+	animActive       bool
+	animStart        time.Time
+	animFrom         float64
+	animTo           float64
+	animLoopActive   bool
+	frameTimerActive bool
+	periodActive     bool
 }
 
 var activeWindow *Window
@@ -283,7 +293,10 @@ func Run(cfg Config) error {
 		},
 	}
 	activeWindow = w
-	defer func() { activeWindow = nil }()
+	defer func() {
+		w.stopFrameTimer()
+		activeWindow = nil
+	}()
 	defer func() { w.fonts.Close() }()
 	defer w.freeDIB()
 
@@ -512,7 +525,7 @@ func (w *Window) applyDPI(dpi uint32) error {
 	}
 
 	baseCanvas := gfx.NewScaledCanvas(physW, physH, scale)
-	RenderBase(baseCanvas)
+	RenderBaseWithHooks(baseCanvas, w.cfg.Hooks)
 	canvas := gfx.NewScaledCanvas(physW, physH, scale)
 
 	w.freeDIB()
@@ -560,7 +573,7 @@ func (w *Window) redraw() {
 	if w.cfg.HeaderLabels != nil {
 		w.state.HeaderMonth, w.state.HeaderYear = w.cfg.HeaderLabels()
 	}
-	RenderWithBase(w.canvas, w.baseCanvas, w.state, w.fonts, w.cfg.Hooks)
+	RenderWithDynamicBase(w.canvas, w.baseCanvas, w.state, w.fonts, w.cfg.Hooks)
 	w.canvas.ToPremulBGRA(w.dibBytes)
 
 	sz := size{CX: int32(w.physW), CY: int32(w.physH)}
@@ -584,17 +597,49 @@ func (w *Window) redraw() {
 	)
 }
 
-func (w *Window) syncAnimLoop() {
-	if w.cfg.OnUpdate == nil || w.hwnd == 0 {
+func (w *Window) setHighResTimer(active bool) {
+	if active == w.periodActive {
 		return
 	}
-	need := w.cfg.OnUpdate(time.Now())
-	if need && !w.animLoopActive {
-		w.animLoopActive = true
-		procSetTimer.Call(w.hwnd, timerIDAnim, 16, 0)
-	} else if !need && w.animLoopActive {
-		w.animLoopActive = false
-		procKillTimer.Call(w.hwnd, timerIDAnim)
+	if active {
+		_ = procTimeBeginPeriod.Find()
+		if r, _, _ := procTimeBeginPeriod.Call(1); r == 0 {
+			w.periodActive = true
+		}
+	} else {
+		procTimeEndPeriod.Call(1)
+		w.periodActive = false
+	}
+}
+
+func (w *Window) stopFrameTimer() {
+	if w.frameTimerActive && w.hwnd != 0 {
+		procKillTimer.Call(w.hwnd, timerIDFrame)
+	}
+	w.frameTimerActive = false
+	w.animActive = false
+	w.animLoopActive = false
+	w.setHighResTimer(false)
+}
+
+func (w *Window) syncAnimLoop() {
+	if w.hwnd == 0 {
+		return
+	}
+	needAnim := false
+	if w.cfg.OnUpdate != nil {
+		needAnim = w.cfg.OnUpdate(time.Now())
+	}
+	w.animLoopActive = needAnim
+	needTimer := w.animActive || w.animLoopActive
+	if needTimer && !w.frameTimerActive {
+		w.frameTimerActive = true
+		w.setHighResTimer(true)
+		procSetTimer.Call(w.hwnd, timerIDFrame, frameIntervalMs, 0)
+	} else if !needTimer && w.frameTimerActive {
+		w.frameTimerActive = false
+		procKillTimer.Call(w.hwnd, timerIDFrame)
+		w.setHighResTimer(false)
 	}
 }
 
@@ -610,13 +655,12 @@ func (w *Window) startHoverAnim(hovered bool) {
 	w.animTo = target
 	w.animStart = time.Now()
 	w.animActive = true
-	procSetTimer.Call(w.hwnd, timerIDHover, 16, 0)
+	w.syncAnimLoop()
 }
 
-func (w *Window) stepHoverAnim() {
+func (w *Window) stepHoverState() bool {
 	if !w.animActive {
-		procKillTimer.Call(w.hwnd, timerIDHover)
-		return
+		return false
 	}
 	elapsed := float64(time.Since(w.animStart).Milliseconds())
 	p := gfx.Clamp01(elapsed / float64(HoverAnimDurationMs))
@@ -625,9 +669,34 @@ func (w *Window) stepHoverAnim() {
 	if p >= 1.0 {
 		w.state.PillHoverT = w.animTo
 		w.animActive = false
-		procKillTimer.Call(w.hwnd, timerIDHover)
 	}
-	w.redraw()
+	return true
+}
+
+func (w *Window) applyNavKey(vk uintptr) bool {
+	switch vk {
+	case vkLeft:
+		if w.cfg.OnPrevMonth != nil {
+			w.cfg.OnPrevMonth()
+			return true
+		}
+	case vkRight:
+		if w.cfg.OnNextMonth != nil {
+			w.cfg.OnNextMonth()
+			return true
+		}
+	case vkUp:
+		if w.cfg.OnNextYear != nil {
+			w.cfg.OnNextYear()
+			return true
+		}
+	case vkDown:
+		if w.cfg.OnPrevYear != nil {
+			w.cfg.OnPrevYear()
+			return true
+		}
+	}
+	return false
 }
 
 func (w *Window) ensureTrackLeave() {
@@ -757,30 +826,29 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 				w.redraw()
 			}
 			return 0
-		case vkLeft:
-			if w.cfg.OnPrevMonth != nil {
-				w.cfg.OnPrevMonth()
-				w.syncAnimLoop()
-				w.redraw()
+		case vkLeft, vkRight, vkUp, vkDown:
+			changed := w.applyNavKey(wParam)
+			var nextMsg msgW
+		keyCoalesceLoop:
+			for {
+				peeked, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&nextMsg)), hwnd, 0, 0, pmNoRemove)
+				if peeked == 0 || nextMsg.Message != wmKeyDown {
+					break
+				}
+				switch nextMsg.WParam {
+				case vkLeft, vkRight, vkUp, vkDown:
+					rem, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&nextMsg)), hwnd, 0, 0, pmRemove)
+					if rem == 0 {
+						break keyCoalesceLoop
+					}
+					if w.applyNavKey(nextMsg.WParam) {
+						changed = true
+					}
+				default:
+					break keyCoalesceLoop
+				}
 			}
-			return 0
-		case vkRight:
-			if w.cfg.OnNextMonth != nil {
-				w.cfg.OnNextMonth()
-				w.syncAnimLoop()
-				w.redraw()
-			}
-			return 0
-		case vkUp:
-			if w.cfg.OnNextYear != nil {
-				w.cfg.OnNextYear()
-				w.syncAnimLoop()
-				w.redraw()
-			}
-			return 0
-		case vkDown:
-			if w.cfg.OnPrevYear != nil {
-				w.cfg.OnPrevYear()
+			if changed {
 				w.syncAnimLoop()
 				w.redraw()
 			}
@@ -788,11 +856,8 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 
 	case wmTimer:
-		switch wParam {
-		case timerIDHover:
-			w.stepHoverAnim()
-			return 0
-		case timerIDAnim:
+		if wParam == timerIDFrame {
+			w.stepHoverState()
 			w.syncAnimLoop()
 			w.redraw()
 			return 0
@@ -848,6 +913,18 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 
 	case wmMouseMove:
 		w.ensureTrackLeave()
+		var nextMsg msgW
+		for {
+			peeked, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&nextMsg)), hwnd, 0, 0, pmNoRemove)
+			if peeked == 0 || nextMsg.Message != wmMouseMove {
+				break
+			}
+			rem, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&nextMsg)), hwnd, 0, 0, pmRemove)
+			if rem == 0 {
+				break
+			}
+			lParam = nextMsg.LParam
+		}
 		if w.dragging {
 			var cur point
 			procGetCursorPos.Call(uintptr(unsafe.Pointer(&cur)))
@@ -1027,14 +1104,7 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 
 	case wmDestroy:
-		if w.animActive {
-			w.animActive = false
-			procKillTimer.Call(hwnd, timerIDHover)
-		}
-		if w.animLoopActive {
-			w.animLoopActive = false
-			procKillTimer.Call(hwnd, timerIDAnim)
-		}
+		w.stopFrameTimer()
 		procPostQuitMessage.Call(0)
 		return 0
 	}

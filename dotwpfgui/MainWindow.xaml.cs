@@ -88,22 +88,22 @@ public partial class MainWindow : Window
 
             case Key.Left:
                 e.Handled = true;
-                CardSurface.NavigateMonth(-1);
+                CardSurface.NavigateMonth(-1, coalesce: true);
                 return;
 
             case Key.Right:
                 e.Handled = true;
-                CardSurface.NavigateMonth(1);
+                CardSurface.NavigateMonth(1, coalesce: true);
                 return;
 
             case Key.Up:
                 e.Handled = true;
-                CardSurface.NavigateYear(1);
+                CardSurface.NavigateYear(1, coalesce: true);
                 return;
 
             case Key.Down:
                 e.Handled = true;
-                CardSurface.NavigateYear(-1);
+                CardSurface.NavigateYear(-1, coalesce: true);
                 return;
 
             case Key.Space:

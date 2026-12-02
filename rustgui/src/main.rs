@@ -25,8 +25,15 @@ use crate::geometry::{
     hit_test_pill_button, hit_test_prev_month_button, Point, UiState, WINDOW_HEIGHT, WINDOW_WIDTH,
 };
 use crate::presenter::Presenter;
-use crate::renderer::render_popup;
+use crate::renderer::{render_popup_cached, RenderCache};
 use crate::text::TextRenderer;
+
+#[cfg(target_os = "windows")]
+#[link(name = "winmm")]
+extern "system" {
+    fn timeBeginPeriod(uPeriod: u32) -> u32;
+    fn timeEndPeriod(uPeriod: u32) -> u32;
+}
 
 /// Frame interval (~120 Hz) used during the ~140ms pill hover transition.
 const HOVER_ANIM_INTERVAL: Duration = Duration::from_millis(8);
@@ -37,12 +44,14 @@ struct App {
     window: Option<Arc<Window>>,
     presenter: Option<Presenter>,
     pixmap: Option<Pixmap>,
+    render_cache: RenderCache,
     text_renderer: TextRenderer,
     ui_state: UiState,
     scale_factor: f64,
     manual_drag_anchor: Option<Point>,
     last_frame_time: Instant,
     next_anim_frame: Option<Instant>,
+    high_res_timer_active: bool,
 }
 
 impl App {
@@ -51,12 +60,35 @@ impl App {
             window: None,
             presenter: None,
             pixmap: None,
+            render_cache: RenderCache::default(),
             text_renderer: TextRenderer::new(),
             ui_state: UiState::default(),
             scale_factor: 1.0,
             manual_drag_anchor: None,
             last_frame_time: Instant::now(),
             next_anim_frame: None,
+            high_res_timer_active: false,
+        }
+    }
+
+    fn set_high_res_timer(&mut self, active: bool) {
+        if self.high_res_timer_active == active {
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        unsafe {
+            if active {
+                if timeBeginPeriod(1) == 0 {
+                    self.high_res_timer_active = true;
+                }
+            } else {
+                timeEndPeriod(1);
+                self.high_res_timer_active = false;
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.high_res_timer_active = active;
         }
     }
 
@@ -104,11 +136,12 @@ impl App {
         self.ensure_pixmap(phys.width, phys.height);
 
         if let (Some(pixmap), Some(presenter)) = (self.pixmap.as_mut(), self.presenter.as_mut()) {
-            render_popup(
+            render_popup_cached(
                 pixmap,
                 &self.ui_state,
                 &self.text_renderer,
                 self.scale_factor as f32,
+                &mut self.render_cache,
             );
             if let Err(err) = presenter.present(pixmap) {
                 eprintln!("Present error: {err}");
@@ -116,6 +149,7 @@ impl App {
         }
 
         if self.ui_state.is_animating() {
+            self.set_high_res_timer(true);
             let interval = if self.ui_state.glitter_active && !self.ui_state.pill_hovered {
                 GLITTER_ANIM_INTERVAL
             } else {
@@ -123,6 +157,7 @@ impl App {
             };
             self.next_anim_frame = Some(now + interval);
         } else {
+            self.set_high_res_timer(false);
             self.next_anim_frame = None;
         }
     }
@@ -393,6 +428,12 @@ impl ApplicationHandler for App {
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);
         }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        self.set_high_res_timer(false);
     }
 }
 

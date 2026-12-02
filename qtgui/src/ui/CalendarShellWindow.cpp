@@ -301,14 +301,28 @@ void CalendarShellWindow::paintDarkBody(QPainter& painter, const QRectF& card) c
 }
 
 void CalendarShellWindow::paintEvent(QPaintEvent* /*event*/) {
+    const qreal dpr = qMax<qreal>(1.0, devicePixelRatioF());
+    const QSize curSize = size();
+    if (m_staticBackdropCache.isNull()
+        || m_cachedBackdropSize != curSize
+        || !qFuzzyCompare(m_cachedBackdropDpr, dpr)) {
+        const QSize pixSize(qRound(curSize.width() * dpr), qRound(curSize.height() * dpr));
+        QPixmap cache(pixSize);
+        cache.setDevicePixelRatio(dpr);
+        cache.fill(Qt::transparent);
+
+        QPainter bp(&cache);
+        bp.setRenderHint(QPainter::Antialiasing, true);
+        const QRectF card = cardRect();
+        paintCardDropShadow(bp, card);
+        paintDarkBody(bp, card);
+        bp.end();
+
+        m_staticBackdropCache = cache;
+        m_cachedBackdropSize = curSize;
+        m_cachedBackdropDpr = dpr;
+    }
+
     QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-
-    const QRectF card = cardRect();
-
-    // 1. Soft outer drop shadow around the entire card
-    paintCardDropShadow(painter, card);
-
-    // 2. Main dark/black body below the red header
-    paintDarkBody(painter, card);
+    painter.drawPixmap(0, 0, m_staticBackdropCache);
 }

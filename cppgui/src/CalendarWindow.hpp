@@ -28,10 +28,10 @@ public:
     CalendarWindow& operator=(const CalendarWindow&) = delete;
 
     /// Navigates backward (-1) or forward (+1) by one month, wrapping across years.
-    void NavigateMonth(int delta);
+    void NavigateMonth(int delta, bool coalesce = false);
 
     /// Navigates backward (-1) or forward (+1) by one year, preserving the displayed month.
-    void NavigateYear(int delta);
+    void NavigateYear(int delta, bool coalesce = false);
 
     /// Jumps to the system's current local month/year, focuses today's cell,
     /// and starts (or restarts) the 1.8s golden glitter burst animation.
@@ -41,6 +41,7 @@ protected:
     void OnWindowCreated() override;
     void OnWindowDestroy() override;
 
+    void PaintStaticBodyContent(Gdiplus::Graphics& graphics, Gdiplus::RectF contentRect) override;
     void PaintHeaderContent(Gdiplus::Graphics& graphics, Gdiplus::RectF headerRect) override;
     void PaintContent(Gdiplus::Graphics& graphics, Gdiplus::RectF contentRect) override;
 
@@ -49,7 +50,8 @@ protected:
     void OnContentClick(Gdiplus::Point pt, int itemId) override;
     void OnPillClick() override;
 
-    bool OnTimerTick(UINT_PTR timerId) override;
+    bool OnAnimationActive() const override;
+    bool OnAnimationTick(ULONGLONG nowTick) override;
     bool OnKeyDown(WPARAM virtualKey, LPARAM lParam) override;
 
 private:
@@ -70,9 +72,9 @@ private:
     static constexpr int kItemNextMonth = 101;
     static constexpr int kItemDayBase = 200;
 
-    static constexpr UINT_PTR kGlitterTimerId = 2;
     static constexpr double kGlitterDurationMs = 1800.0;
     static constexpr int kGlitterParticleCount = 24;
+    static constexpr int kGlowSpriteSize = 128;
 
     static YearMonthDay QueryLocalToday();
     static bool IsLeapYear(int year);
@@ -86,7 +88,10 @@ private:
     static Gdiplus::RectF CellSlotRect(int row, int col);
     static Gdiplus::RectF CellPillRect(int row, int col);
 
+    void EnsureCalendarResources();
+    void DestroyCalendarResources();
     void LoadLogoWatermark();
+    void BuildGlitterGlowSprite();
     void ClampSelectionToView(int oldYear, int oldMonth);
     void InitGlitterParticles();
     void StopGlitter();
@@ -102,6 +107,30 @@ private:
     std::optional<YearMonthDay> selectedDay_;
 
     std::unique_ptr<Gdiplus::Bitmap> logoBitmap_;
+    Gdiplus::RectF logoDrawRect_{};
+    std::unique_ptr<Gdiplus::Bitmap> glitterGlowBitmap_;
+    mutable std::unique_ptr<Gdiplus::ImageAttributes> glitterAlphaAttrs_;
+
+    // Cached fonts, formats, and reusable drawing objects (families declared before fonts).
+    std::unique_ptr<Gdiplus::FontFamily> segoeFamily_;
+    std::unique_ptr<Gdiplus::FontFamily> segoeSemiFamily_;
+    std::unique_ptr<Gdiplus::FontFamily> fallbackFamily_;
+    std::unique_ptr<Gdiplus::Font> monthFont_;
+    std::unique_ptr<Gdiplus::Font> yearFont_;
+    std::unique_ptr<Gdiplus::Font> weekdayFont_;
+    std::unique_ptr<Gdiplus::Font> dayNormalFont_;
+    std::unique_ptr<Gdiplus::Font> dayBoldFont_;
+    std::unique_ptr<Gdiplus::StringFormat> fmtCenter_;
+    std::unique_ptr<Gdiplus::StringFormat> fmtFarCenter_;
+    std::unique_ptr<Gdiplus::SolidBrush> headerShadowBrush_;
+    std::unique_ptr<Gdiplus::SolidBrush> headerTextBrush_;
+    std::unique_ptr<Gdiplus::SolidBrush> sunBrush_;
+    std::unique_ptr<Gdiplus::SolidBrush> slateBrush_;
+    std::unique_ptr<Gdiplus::SolidBrush> dayLightBrush_;
+    std::unique_ptr<Gdiplus::Pen> weekdayDividerPen_;
+    mutable std::unique_ptr<Gdiplus::SolidBrush> dynBrush_;
+    mutable std::unique_ptr<Gdiplus::Pen> dynPen_;
+    mutable std::unique_ptr<Gdiplus::GraphicsPath> reusablePath_;
 
     bool glitterActive_ = false;
     ULONGLONG glitterStartTick_ = 0;

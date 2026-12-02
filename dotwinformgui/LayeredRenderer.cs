@@ -13,9 +13,15 @@ namespace DotWinFormGui;
 /// </summary>
 internal sealed unsafe class LayeredRenderer : IDisposable
 {
-    private readonly IntPtr _memDc;
+    private IntPtr _memDc;
     private IntPtr _hBitmap;
+    private IntPtr _hOldBitmap;
     private IntPtr _bits;
+    private void* _staticBits;
+    private nuint _byteCount;
+    private bool _hasStaticLayer;
+    private Bitmap? _surfaceBitmap;
+    private Graphics? _surfaceGraphics;
     private bool _disposed;
 
     public int Width { get; private set; }
@@ -68,10 +74,19 @@ internal sealed unsafe class LayeredRenderer : IDisposable
         if (scale <= 0f || float.IsNaN(scale) || float.IsInfinity(scale))
             throw new ArgumentOutOfRangeException(nameof(scale), "Scale factor must be positive.");
 
+        bool scaleChanged = Math.Abs(Scale - scale) > 0.0001f;
         Scale = scale;
         if (width == Width && height == Height)
+        {
+            if (scaleChanged)
+            {
+                _hasStaticLayer = false;
+                ConfigureGraphics();
+            }
             return;
+        }
 
+        _hasStaticLayer = false;
         AllocateSurface(width, height);
     }
 
@@ -112,18 +127,59 @@ internal sealed unsafe class LayeredRenderer : IDisposable
                 throw new InvalidOperationException("Failed to allocate 32-bit DIB section.");
             }
 
+            _surfaceGraphics?.Dispose();
+            _surfaceGraphics = null;
+            _surfaceBitmap?.Dispose();
+            _surfaceBitmap = null;
+
+            if (_hOldBitmap != IntPtr.Zero)
+            {
+                NativeMethods.SelectObject(_memDc, _hOldBitmap);
+                _hOldBitmap = IntPtr.Zero;
+            }
             if (_hBitmap != IntPtr.Zero)
                 NativeMethods.DeleteObject(_hBitmap);
 
             _hBitmap = newBitmap;
             _bits = newBits;
+            _hOldBitmap = NativeMethods.SelectObject(_memDc, _hBitmap);
             Width = width;
             Height = height;
+            nuint nextByteCount = (nuint)(width * height * 4);
+            if (_staticBits == null || nextByteCount != _byteCount)
+            {
+                if (_staticBits != null)
+                    NativeMemory.Free(_staticBits);
+                _staticBits = NativeMemory.Alloc(nextByteCount);
+            }
+            _byteCount = nextByteCount;
+            _hasStaticLayer = false;
+
+            _surfaceBitmap = new Bitmap(width, height, width * 4, PixelFormat.Format32bppPArgb, _bits);
+            _surfaceBitmap.SetResolution(96f, 96f);
+            _surfaceGraphics = Graphics.FromImage(_surfaceBitmap);
+            ConfigureGraphics();
         }
         finally
         {
             NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
         }
+    }
+
+    private void ConfigureGraphics()
+    {
+        if (_surfaceGraphics is null)
+            return;
+
+        _surfaceGraphics.ResetTransform();
+        _surfaceGraphics.SmoothingMode = SmoothingMode.AntiAlias;
+        _surfaceGraphics.PixelOffsetMode = PixelOffsetMode.Default;
+        _surfaceGraphics.CompositingMode = CompositingMode.SourceOver;
+        _surfaceGraphics.CompositingQuality = CompositingQuality.HighSpeed;
+        _surfaceGraphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        _surfaceGraphics.InterpolationMode = InterpolationMode.Bilinear;
+        if (Math.Abs(Scale - 1.0f) > 0.0001f)
+            _surfaceGraphics.ScaleTransform(Scale, Scale);
     }
 
     /// <summary>
@@ -141,33 +197,59 @@ internal sealed unsafe class LayeredRenderer : IDisposable
     }
 
     /// <summary>
+    /// Bakes static layers once into an offscreen cache, initializes dynamic frames via memcpy,
+    /// renders dynamic elements onto the persistent Graphics context, and updates the layered window.
+    /// </summary>
+    public void RenderCachedAndCommit(IntPtr hwnd, Point windowLocation, Action<Graphics> bakeStatic, Action<Graphics> drawDynamic)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (hwnd == IntPtr.Zero)
+            return;
+
+        RenderCachedToSurface(bakeStatic, drawDynamic);
+        CommitToWindow(hwnd, windowLocation);
+    }
+
+    /// <summary>
     /// Renders onto the internal 32-bit premultiplied ARGB DIB buffer and validates pixel invariants.
     /// </summary>
     public void RenderToSurface(Action<Graphics> draw)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_surfaceGraphics is null)
+            return;
 
-        nuint byteCount = (nuint)(Width * Height * 4);
-        NativeMemory.Clear((void*)_bits, byteCount);
+        NativeMemory.Clear((void*)_bits, _byteCount);
+        draw(_surfaceGraphics);
+        _surfaceGraphics.Flush(FlushIntention.Sync);
+        ValidatePremultipliedArgb();
+    }
 
-        using (var surface = new Bitmap(Width, Height, Width * 4, PixelFormat.Format32bppPArgb, _bits))
+    /// <summary>
+    /// Initializes the DIB surface from the cached static layer via memcpy and draws dynamic layers.
+    /// </summary>
+    public void RenderCachedToSurface(Action<Graphics> bakeStatic, Action<Graphics> drawDynamic)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_surfaceGraphics is null)
+            return;
+
+        if (!_hasStaticLayer)
         {
-            surface.SetResolution(96f, 96f);
-            using (var g = Graphics.FromImage(surface))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.CompositingQuality = CompositingQuality.HighQuality;
-                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                g.CompositingMode = CompositingMode.SourceOver;
-                if (Math.Abs(Scale - 1.0f) > 0.0001f)
-                    g.ScaleTransform(Scale, Scale);
-
-                draw(g);
-            }
+            NativeMemory.Clear((void*)_bits, _byteCount);
+            bakeStatic(_surfaceGraphics);
+            _surfaceGraphics.Flush(FlushIntention.Sync);
+            ValidatePremultipliedArgb();
+            NativeMemory.Copy((void*)_bits, _staticBits, _byteCount);
+            _hasStaticLayer = true;
+        }
+        else
+        {
+            NativeMemory.Copy(_staticBits, (void*)_bits, _byteCount);
         }
 
-        ValidatePremultipliedArgb();
+        drawDynamic(_surfaceGraphics);
+        _surfaceGraphics.Flush(FlushIntention.Sync);
     }
 
     /// <summary>
@@ -222,7 +304,6 @@ internal sealed unsafe class LayeredRenderer : IDisposable
         if (screenDc == IntPtr.Zero)
             return;
 
-        IntPtr previousBitmap = NativeMethods.SelectObject(_memDc, _hBitmap);
         try
         {
             var dstPoint = new NativeMethods.POINT(windowLocation.X, windowLocation.Y);
@@ -249,9 +330,6 @@ internal sealed unsafe class LayeredRenderer : IDisposable
         }
         finally
         {
-            if (previousBitmap != IntPtr.Zero)
-                NativeMethods.SelectObject(_memDc, previousBitmap);
-
             NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
         }
     }
@@ -262,9 +340,30 @@ internal sealed unsafe class LayeredRenderer : IDisposable
             return;
 
         _disposed = true;
+        _surfaceGraphics?.Dispose();
+        _surfaceGraphics = null;
+        _surfaceBitmap?.Dispose();
+        _surfaceBitmap = null;
+
+        if (_staticBits != null)
+        {
+            NativeMemory.Free(_staticBits);
+            _staticBits = null;
+        }
+        if (_hOldBitmap != IntPtr.Zero && _memDc != IntPtr.Zero)
+        {
+            NativeMethods.SelectObject(_memDc, _hOldBitmap);
+            _hOldBitmap = IntPtr.Zero;
+        }
         if (_hBitmap != IntPtr.Zero)
+        {
             NativeMethods.DeleteObject(_hBitmap);
+            _hBitmap = IntPtr.Zero;
+        }
         if (_memDc != IntPtr.Zero)
+        {
             NativeMethods.DeleteDC(_memDc);
+            _memDc = IntPtr.Zero;
+        }
     }
 }

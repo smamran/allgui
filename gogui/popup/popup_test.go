@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"golang.org/x/image/font"
+	"golang.org/x/image/math/fixed"
 
 	"gogui/gfx"
 )
@@ -233,5 +234,89 @@ func TestDPIScaledWindowSizeAndRender125(t *testing.T) {
 	}
 	if !HitTestPill(307.5/scale, 707.5/scale, false) {
 		t.Fatal("expected scaled pill center (307.5, 707.5) / 1.25 to hit")
+	}
+}
+
+func TestDrawTextMultiCharMatchesUncachedReference(t *testing.T) {
+	fonts, err := LoadFonts()
+	if err != nil {
+		t.Fatalf("LoadFonts failed: %v", err)
+	}
+	defer fonts.Close()
+
+	drawUncachedRef := func(c *gfx.Canvas, r gfx.Rect, face font.Face, text string, col gfx.Color) {
+		bounds, _ := font.BoundString(face, text)
+		minX := float64(bounds.Min.X) / 64.0
+		maxX := float64(bounds.Max.X) / 64.0
+		minY := float64(bounds.Min.Y) / 64.0
+		maxY := float64(bounds.Max.Y) / 64.0
+		textW := maxX - minX
+		dotX := r.X + (r.W-textW)*0.5 - minX
+		capH := float64(face.Metrics().CapHeight) / 64.0
+		dotY := r.CenterY() + capH*0.5
+		if capH <= 0 {
+			dotY = r.CenterY() - (minY+maxY)*0.5
+		}
+		dot := fixed.Point26_6{
+			X: fixed.Int26_6(math.Round(dotX * 64.0)),
+			Y: fixed.Int26_6(math.Round(dotY * 64.0)),
+		}
+		prevC := rune(-1)
+		for _, ru := range text {
+			if prevC >= 0 {
+				dot.X += face.Kern(prevC, ru)
+			}
+			dr, mask, maskp, advance, ok := face.Glyph(dot, ru)
+			if ok && mask != nil {
+				for py := dr.Min.Y; py < dr.Max.Y; py++ {
+					my := maskp.Y + (py - dr.Min.Y)
+					for px := dr.Min.X; px < dr.Max.X; px++ {
+						mx := maskp.X + (px - dr.Min.X)
+						_, _, _, ma := mask.At(mx, my).RGBA()
+						if ma > 0 {
+							c.BlendPixel(px, py, col, float64(ma>>8)/255.0)
+						}
+					}
+				}
+			}
+			dot.X += advance
+			prevC = ru
+		}
+	}
+
+	samples := []struct {
+		text string
+		face font.Face
+		rect gfx.Rect
+	}{
+		{"DECEMBER", fonts.Month, MonthLabelRect},
+		{"2026", fonts.Year, YearLabelRect},
+		{"Today", fonts.Pill, PillBaseRect},
+		{"28", fonts.Pill, gfx.Rect{X: 100, Y: 200, W: 44, H: 44}},
+	}
+
+	col := gfx.RGBA(255, 255, 255, 255)
+	for _, s := range samples {
+		got := gfx.NewCanvas(WindowWidth, WindowHeight)
+		want := gfx.NewCanvas(WindowWidth, WindowHeight)
+		got.DrawTextCentered(s.rect, s.face, s.text, col)
+		// Call twice to verify cache hit produces identical output too.
+		got2 := gfx.NewCanvas(WindowWidth, WindowHeight)
+		got2.DrawTextCentered(s.rect, s.face, s.text, col)
+		drawUncachedRef(want, s.rect, s.face, s.text, col)
+
+		for y := 0; y < WindowHeight; y++ {
+			for x := 0; x < WindowWidth; x++ {
+				gr, gg, gb, ga := got.PixelPremulRGBA(x, y)
+				g2r, g2g, g2b, g2a := got2.PixelPremulRGBA(x, y)
+				wr, wg, wb, wa := want.PixelPremulRGBA(x, y)
+				if gr != wr || gg != wg || gb != wb || ga != wa {
+					t.Fatalf("%q mismatch vs uncached at (%d,%d): got (%d,%d,%d,%d) want (%d,%d,%d,%d)", s.text, x, y, gr, gg, gb, ga, wr, wg, wb, wa)
+				}
+				if g2r != gr || g2g != gg || g2b != gb || g2a != ga {
+					t.Fatalf("%q cache hit mismatch at (%d,%d)", s.text, x, y)
+				}
+			}
+		}
 	}
 }

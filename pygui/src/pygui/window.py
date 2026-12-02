@@ -47,6 +47,8 @@ from .win32 import (
     IDC_HAND,
     LPARAM,
     LRESULT,
+    PM_NOREMOVE,
+    PM_REMOVE,
     SW_SHOWNORMAL,
     SWP_NOACTIVATE,
     SWP_NOMOVE,
@@ -93,6 +95,7 @@ from .win32 import (
     signed_hiword,
     signed_loword,
     user32,
+    winmm,
 )
 
 TIMER_HOVER_ANIM = 1
@@ -160,6 +163,7 @@ class LayeredPopupWindow:
         self._last_anim_time = 0.0
         self._glitter_timer_active = False
         self._anim_timer_running = False
+        self._period_active = False
         self._glitter_start_time = 0.0
         self._glitter_burst_id = 0
         self._last_cursor_client: tuple[float, float] = (-1.0, -1.0)
@@ -366,14 +370,28 @@ class LayeredPopupWindow:
         if self._hwnd is not None:
             user32.DestroyWindow(self._hwnd)
 
+    def _set_high_res_timer(self, active: bool) -> None:
+        if active == self._period_active:
+            return
+        if active:
+            if winmm.timeBeginPeriod(1) == 0:
+                self._period_active = True
+        else:
+            winmm.timeEndPeriod(1)
+            self._period_active = False
+
     def _sync_anim_timer(self) -> None:
         should_run = self._hover_timer_active or self._glitter_timer_active
         if should_run and not self._anim_timer_running and self._hwnd is not None:
-            user32.SetTimer(self._hwnd, TIMER_HOVER_ANIM, 16, None)
+            self._set_high_res_timer(True)
+            user32.SetTimer(self._hwnd, TIMER_HOVER_ANIM, 15, None)
             self._anim_timer_running = True
         elif not should_run and self._anim_timer_running and self._hwnd is not None:
             user32.KillTimer(self._hwnd, TIMER_HOVER_ANIM)
             self._anim_timer_running = False
+            self._set_high_res_timer(False)
+        elif not should_run and self._period_active:
+            self._set_high_res_timer(False)
 
     def _start_hover_anim(self) -> None:
         target = 1.0 if self.state.pill_hovered else 0.0
@@ -453,7 +471,7 @@ class LayeredPopupWindow:
         self._sync_anim_timer()
         self.render_and_present()
 
-    def _apply_view_navigation(self, new_year: int, new_month: int) -> None:
+    def _apply_view_navigation(self, new_year: int, new_month: int, *, present: bool = True) -> None:
         old_year = self.state.display_year
         old_month = self.state.display_month
         self.state.display_year = new_year
@@ -471,7 +489,21 @@ class LayeredPopupWindow:
         ):
             self.state.glitter_active = False
             self._stop_glitter_anim()
-        self.render_and_present()
+        if present:
+            self.render_and_present()
+
+    def _apply_nav_vk(self, vk: int) -> None:
+        if vk == VK_LEFT:
+            ny, nm = step_month(self.state.display_year, self.state.display_month, -1)
+        elif vk == VK_RIGHT:
+            ny, nm = step_month(self.state.display_year, self.state.display_month, 1)
+        elif vk == VK_UP:
+            ny, nm = step_year(self.state.display_year, self.state.display_month, 1)
+        elif vk == VK_DOWN:
+            ny, nm = step_year(self.state.display_year, self.state.display_month, -1)
+        else:
+            return
+        self._apply_view_navigation(ny, nm, present=False)
 
     def navigate_month(self, delta: int) -> None:
         """Shift the displayed calendar month by delta, wrapping across years."""
@@ -543,6 +575,14 @@ class LayeredPopupWindow:
                 return 1
 
         if msg == WM_MOUSEMOVE:
+            peek = wintypes.MSG()
+            while user32.PeekMessageW(ctypes.byref(peek), hwnd, 0, 0, PM_NOREMOVE):
+                if peek.message != WM_MOUSEMOVE:
+                    break
+                if not user32.PeekMessageW(ctypes.byref(peek), hwnd, 0, 0, PM_REMOVE):
+                    break
+                lparam = peek.lParam
+
             x, y = self._to_logical_point(lparam)
             self._last_cursor_client = (x, y)
 
@@ -643,17 +683,16 @@ class LayeredPopupWindow:
                     self._activate_pill()
                 return 0
             if not self.renderer.uses_custom_content:
-                if wparam == VK_LEFT:
-                    self.navigate_month(-1)
-                    return 0
-                if wparam == VK_RIGHT:
-                    self.navigate_month(1)
-                    return 0
-                if wparam == VK_UP:
-                    self.navigate_year(1)
-                    return 0
-                if wparam == VK_DOWN:
-                    self.navigate_year(-1)
+                if wparam in (VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN):
+                    self._apply_nav_vk(wparam)
+                    peek = wintypes.MSG()
+                    while user32.PeekMessageW(ctypes.byref(peek), hwnd, 0, 0, PM_NOREMOVE):
+                        if peek.message != WM_KEYDOWN or peek.wParam not in (VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN):
+                            break
+                        if not user32.PeekMessageW(ctypes.byref(peek), hwnd, 0, 0, PM_REMOVE):
+                            break
+                        self._apply_nav_vk(peek.wParam)
+                    self.render_and_present()
                     return 0
 
         if msg == WM_DESTROY:
@@ -904,6 +943,7 @@ class LayeredPopupWindow:
                 self.render_and_present()
 
     def _cleanup_resources(self) -> None:
+        self._set_high_res_timer(False)
         self.renderer.dispose()
 
         for hicon in self._icons:

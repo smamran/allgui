@@ -1,6 +1,9 @@
 #pragma once
 
 #include <QAbstractButton>
+#include <QFont>
+#include <QPainterPath>
+#include <QPixmap>
 #include <QPropertyAnimation>
 
 /**
@@ -33,9 +36,18 @@ protected:
 
 private:
     void animateHover(qreal target);
+    void ensureShadowCaches(qreal dpr) const;
     void paintDropShadow(QPainter& painter, const QRectF& pill) const;
 
     qreal m_hoverProgress = 0.0;
     bool m_pointerInsidePill = false;
     QPropertyAnimation* m_hoverAnim = nullptr;
+    QFont m_labelFont;
+    QPainterPath m_restPath;
+    QPainterPath m_pressedPath;
+    QPainterPath m_restHighlightPath;
+    QPainterPath m_pressedHighlightPath;
+    mutable QPixmap m_shadowNormalCache;
+    mutable QPixmap m_shadowPressedCache;
+    mutable qreal m_cachedShadowDpr = 0.0;
 };

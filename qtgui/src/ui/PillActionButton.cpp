@@ -32,6 +32,22 @@ PillActionButton::PillActionButton(const QString& text, QWidget* parent)
 
     m_hoverAnim->setDuration(140);
     m_hoverAnim->setEasingCurve(QEasingCurve::OutCubic);
+
+    m_labelFont = font();
+    m_labelFont.setPointSize(11);
+    m_labelFont.setWeight(QFont::DemiBold);
+    m_labelFont.setLetterSpacing(QFont::AbsoluteSpacing, 0.3);
+
+    const QRectF restPill = pillRect();
+    const qreal radius = restPill.height() * 0.5;
+    m_restPath.addRoundedRect(restPill, radius, radius);
+    const QRectF restHi = restPill.adjusted(1.0, 1.0, -1.0, -1.0);
+    m_restHighlightPath.addRoundedRect(restHi, radius - 1.0, radius - 1.0);
+
+    const QRectF pressedPill = restPill.translated(0.0, 1.5);
+    m_pressedPath.addRoundedRect(pressedPill, radius, radius);
+    const QRectF pressedHi = pressedPill.adjusted(1.0, 1.0, -1.0, -1.0);
+    m_pressedHighlightPath.addRoundedRect(pressedHi, radius - 1.0, radius - 1.0);
 }
 
 QSize PillActionButton::sizeHint() const {
@@ -96,30 +112,51 @@ void PillActionButton::leaveEvent(QEvent* event) {
     QAbstractButton::leaveEvent(event);
 }
 
-void PillActionButton::paintDropShadow(QPainter& painter, const QRectF& pill) const {
-    const bool pressed = isDown();
-    const int layers = pressed ? 8 : 13;
-    const qreal offsetY = pressed ? 3.0 : 7.0;
-    const qreal maxSpread = pressed ? 7.0 : 13.0;
-
-    painter.save();
-    painter.setPen(Qt::NoPen);
-
-    for (int i = layers; i >= 1; --i) {
-        const qreal ratio = static_cast<qreal>(i) / static_cast<qreal>(layers);
-        const qreal spread = maxSpread * ratio;
-        const qreal alpha = (1.0 - ratio) * (1.0 - ratio) * (pressed ? 24.0 : 28.0);
-
-        QRectF shadowRect = pill.adjusted(-spread * 0.75, -spread * 0.35 + offsetY,
-                                          spread * 0.75,  spread + offsetY);
-        const qreal radius = shadowRect.height() * 0.5;
-
-        QPainterPath path;
-        path.addRoundedRect(shadowRect, radius, radius);
-        painter.fillPath(path, QColor(0, 0, 0, qRound(alpha)));
+void PillActionButton::ensureShadowCaches(qreal dpr) const {
+    if (!m_shadowNormalCache.isNull()
+        && !m_shadowPressedCache.isNull()
+        && qFuzzyCompare(m_cachedShadowDpr, dpr)) {
+        return;
     }
 
-    painter.restore();
+    auto bakeShadow = [&](const QRectF& pill, bool pressed) {
+        const QSize pixSize(qRound(width() * dpr), qRound(height() * dpr));
+        QPixmap cache(pixSize);
+        cache.setDevicePixelRatio(dpr);
+        cache.fill(Qt::transparent);
+
+        const int layers = pressed ? 8 : 13;
+        const qreal offsetY = pressed ? 3.0 : 7.0;
+        const qreal maxSpread = pressed ? 7.0 : 13.0;
+
+        QPainter sp(&cache);
+        sp.setRenderHint(QPainter::Antialiasing, true);
+        sp.setPen(Qt::NoPen);
+        for (int i = layers; i >= 1; --i) {
+            const qreal ratio = static_cast<qreal>(i) / static_cast<qreal>(layers);
+            const qreal spread = maxSpread * ratio;
+            const qreal alpha = (1.0 - ratio) * (1.0 - ratio) * (pressed ? 24.0 : 28.0);
+            const QRectF shadowRect = pill.adjusted(-spread * 0.75, -spread * 0.35 + offsetY,
+                                                    spread * 0.75,  spread + offsetY);
+            const qreal radius = shadowRect.height() * 0.5;
+            QPainterPath path;
+            path.addRoundedRect(shadowRect, radius, radius);
+            sp.fillPath(path, QColor(0, 0, 0, qRound(alpha)));
+        }
+        sp.end();
+        return cache;
+    };
+
+    const QRectF restPill = pillRect();
+    m_shadowNormalCache = bakeShadow(restPill, false);
+    m_shadowPressedCache = bakeShadow(restPill.translated(0.0, 1.5), true);
+    m_cachedShadowDpr = dpr;
+}
+
+void PillActionButton::paintDropShadow(QPainter& painter, const QRectF& /*pill*/) const {
+    const qreal dpr = qMax<qreal>(1.0, devicePixelRatioF());
+    ensureShadowCaches(dpr);
+    painter.drawPixmap(0, 0, isDown() ? m_shadowPressedCache : m_shadowNormalCache);
 }
 
 void PillActionButton::paintEvent(QPaintEvent* /*event*/) {
@@ -128,9 +165,8 @@ void PillActionButton::paintEvent(QPaintEvent* /*event*/) {
 
     const bool pressed = isDown();
     const QRectF pill = pillRect().translated(0.0, pressed ? 1.5 : 0.0);
-    const qreal radius = pill.height() * 0.5;
 
-    // 1. Soft outer drop shadow beneath the pill
+    // 1. Soft outer drop shadow beneath the pill (cached per scale & pressed state)
     paintDropShadow(painter, pill);
 
     // 2. Pill gradient fill (normal -> hover -> pressed)
@@ -153,33 +189,24 @@ void PillActionButton::paintEvent(QPaintEvent* /*event*/) {
     fillGrad.setColorAt(0.48, midColor);
     fillGrad.setColorAt(1.00, bottomColor);
 
-    QPainterPath pillPath;
-    pillPath.addRoundedRect(pill, radius, radius);
-
+    const QPainterPath& pillPath = pressed ? m_pressedPath : m_restPath;
     painter.fillPath(pillPath, fillGrad);
 
     // 3. Crisp inner specular rim along top edge + subtle warm outline
     painter.save();
     painter.setClipPath(pillPath);
-    QRectF highlightRect = pill.adjusted(1.0, 1.0, -1.0, -1.0);
-    QPainterPath highlightPath;
-    highlightPath.addRoundedRect(highlightRect, radius - 1.0, radius - 1.0);
-
+    const QRectF highlightRect = pill.adjusted(1.0, 1.0, -1.0, -1.0);
     QLinearGradient rimGrad(highlightRect.topLeft(), highlightRect.bottomLeft());
     rimGrad.setColorAt(0.0, pressed ? QColor(255, 255, 255, 80) : CalendarShellTheme::PillTopHighlight);
     rimGrad.setColorAt(0.45, QColor(255, 255, 255, 0));
-    painter.strokePath(highlightPath, QPen(rimGrad, 1.4));
+    painter.strokePath(pressed ? m_pressedHighlightPath : m_restHighlightPath, QPen(rimGrad, 1.4));
     painter.restore();
 
     painter.strokePath(pillPath, QPen(CalendarShellTheme::PillBorderColor, 1.0));
 
     // 4. Optional label text
     if (!text().isEmpty()) {
-        QFont f = font();
-        f.setPointSize(11);
-        f.setWeight(QFont::DemiBold);
-        f.setLetterSpacing(QFont::AbsoluteSpacing, 0.3);
-        painter.setFont(f);
+        painter.setFont(m_labelFont);
         painter.setPen(CalendarShellTheme::PillTextColor);
         painter.drawText(pill, Qt::AlignCenter, text());
     }

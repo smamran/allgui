@@ -1,9 +1,11 @@
 #include "PopupWindow.hpp"
 #include "resource.h"
 
+#include <mmsystem.h>
 #include <windowsx.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <utility>
 
 namespace cppgui {
@@ -11,6 +13,64 @@ namespace cppgui {
 namespace {
 
 constexpr wchar_t kWindowClassName[] = L"CppGuiLayeredPopupClass";
+constexpr float kPillSpritePadX = 16.0f;
+constexpr float kPillSpritePadY = 8.0f;
+constexpr int kPillSpriteW = 220;
+constexpr int kPillSpriteH = 76;
+
+std::unique_ptr<Gdiplus::Bitmap> BuildPillShadowSprite(bool pressed) {
+    auto bmp = std::make_unique<Gdiplus::Bitmap>(kPillSpriteW, kPillSpriteH, PixelFormat32bppPARGB);
+    if (!bmp || bmp->GetLastStatus() != Gdiplus::Ok) {
+        return nullptr;
+    }
+    bmp->SetResolution(96.0f, 96.0f);
+
+    std::unique_ptr<Gdiplus::Graphics> sg(Gdiplus::Graphics::FromImage(bmp.get()));
+    if (!sg || sg->GetLastStatus() != Gdiplus::Ok) {
+        return nullptr;
+    }
+    sg->Clear(Gdiplus::Color(0, 0, 0, 0));
+    sg->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    sg->SetCompositingMode(Gdiplus::CompositingModeSourceOver);
+    sg->SetCompositingQuality(Gdiplus::CompositingQualityHighSpeed);
+
+    const int layers = pressed ? 8 : 13;
+    const float maxSpread = pressed ? 7.0f : 13.0f;
+    const float shadowOffsetY = pressed ? 3.0f : 7.0f;
+    const float baseAlpha = pressed ? 24.0f : 28.0f;
+    const Gdiplus::RectF baseRect(
+        kPillSpritePadX,
+        kPillSpritePadY,
+        LayoutMetrics::kPillWidth,
+        LayoutMetrics::kPillHeight
+    );
+
+    Gdiplus::GraphicsPath shadowPath;
+    Gdiplus::SolidBrush shadowBrush(Gdiplus::Color(0, 0, 0, 0));
+    for (int i = layers; i >= 1; --i) {
+        const float ratio = static_cast<float>(i) / static_cast<float>(layers);
+        const float spread = maxSpread * ratio;
+        const float oneMinus = 1.0f - ratio;
+        const BYTE alpha = static_cast<BYTE>(std::clamp(std::lround(oneMinus * oneMinus * baseAlpha), 0L, 255L));
+        if (alpha == 0) {
+            continue;
+        }
+
+        const Gdiplus::RectF shadowRect(
+            baseRect.X - 0.75f * spread,
+            baseRect.Y - 0.35f * spread + shadowOffsetY,
+            baseRect.Width + 1.50f * spread,
+            baseRect.Height + 1.35f * spread
+        );
+        shadowPath.Reset();
+        AddRoundedRectPath(shadowPath, shadowRect, shadowRect.Height * 0.5f);
+        shadowBrush.SetColor(Gdiplus::Color(alpha, 0, 0, 0));
+        sg->FillPath(&shadowBrush, &shadowPath);
+    }
+
+    sg->Flush(Gdiplus::FlushIntentionSync);
+    return bmp;
+}
 
 ATOM EnsureWindowClassRegistered(HINSTANCE instance, WNDPROC wndProc) {
     WNDCLASSEXW existing{};
@@ -64,6 +124,12 @@ PopupWindow::~PopupWindow() {
         DestroyWindow(hwnd_);
         hwnd_ = nullptr;
     }
+    if (animPeriodActive_) {
+        timeEndPeriod(1);
+        animPeriodActive_ = false;
+    }
+    DestroyCachedResources();
+    surface_.Destroy();
 }
 
 bool PopupWindow::Create(HINSTANCE instance, int cmdShow) {
@@ -127,9 +193,17 @@ void PopupWindow::Close() {
 }
 
 void PopupWindow::Invalidate() {
-    if (hwnd_) {
+    if (!hwnd_) {
+        return;
+    }
+    dirty_ = true;
+    if (!suppressImmediatePresent_) {
         RenderAndPresent();
     }
+}
+
+void PopupWindow::InvalidateStaticLayer() {
+    staticLayerValid_ = false;
 }
 
 void PopupWindow::SetPillLabel(std::wstring label) {
@@ -140,6 +214,8 @@ void PopupWindow::SetPillLabel(std::wstring label) {
 void PopupWindow::OnWindowCreated() {}
 
 void PopupWindow::OnWindowDestroy() {}
+
+void PopupWindow::PaintStaticBodyContent(Gdiplus::Graphics& /*graphics*/, Gdiplus::RectF /*contentRect*/) {}
 
 void PopupWindow::PaintHeaderContent(Gdiplus::Graphics& /*graphics*/, Gdiplus::RectF /*headerRect*/) {}
 
@@ -163,8 +239,45 @@ void PopupWindow::OnPillClick() {
     }
 }
 
-bool PopupWindow::OnTimerTick(UINT_PTR /*timerId*/) {
+bool PopupWindow::OnAnimationActive() const {
     return false;
+}
+
+bool PopupWindow::OnAnimationTick(ULONGLONG /*nowTick*/) {
+    return false;
+}
+
+void PopupWindow::SyncAnimationTimer() {
+    const bool needAnim = (hwnd_ != nullptr) && (pillAnimActive_ || OnAnimationActive());
+    if (needAnim && !animTimerRunning_) {
+        if (!animPeriodActive_) {
+            timeBeginPeriod(1);
+            animPeriodActive_ = true;
+        }
+        SetTimer(hwnd_, kAnimTimerId, 16, nullptr);
+        animTimerRunning_ = true;
+    } else if (!needAnim) {
+        if (animTimerRunning_ && hwnd_) {
+            KillTimer(hwnd_, kAnimTimerId);
+        }
+        animTimerRunning_ = false;
+        if (animPeriodActive_) {
+            timeEndPeriod(1);
+            animPeriodActive_ = false;
+        }
+    }
+}
+
+bool PopupWindow::HasQueuedNavKey() const {
+    if (!hwnd_) {
+        return false;
+    }
+    MSG nextMsg{};
+    if (!PeekMessageW(&nextMsg, hwnd_, WM_KEYDOWN, WM_KEYDOWN, PM_NOREMOVE)) {
+        return false;
+    }
+    return nextMsg.wParam == VK_LEFT || nextMsg.wParam == VK_RIGHT ||
+           nextMsg.wParam == VK_UP || nextMsg.wParam == VK_DOWN;
 }
 
 bool PopupWindow::OnKeyDown(WPARAM virtualKey, LPARAM /*lParam*/) {
@@ -250,11 +363,17 @@ LRESULT PopupWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 1;
 
         case WM_DESTROY: {
-            OnWindowDestroy();
-            if (pillAnimActive_) {
-                KillTimer(hwnd_, kHoverTimerId);
-                pillAnimActive_ = false;
+            if (animTimerRunning_) {
+                KillTimer(hwnd_, kAnimTimerId);
+                animTimerRunning_ = false;
             }
+            pillAnimActive_ = false;
+            OnWindowDestroy();
+            if (animPeriodActive_) {
+                timeEndPeriod(1);
+                animPeriodActive_ = false;
+            }
+            DestroyCachedResources();
             surface_.Destroy();
             hwnd_ = nullptr;
             if (config_.onClose) {
@@ -364,7 +483,10 @@ void PopupWindow::OnMouseMove(Gdiplus::Point pt) {
         if (prevHover == HitZone::CloseButton || hoveredZone_ == HitZone::CloseButton ||
             prevHover == HitZone::PillButton || hoveredZone_ == HitZone::PillButton ||
             prevHoverId != hoveredItemId_) {
-            RenderAndPresent();
+            MSG nextMove{};
+            if (!PeekMessageW(&nextMove, hwnd_, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE)) {
+                RenderAndPresent();
+            }
         }
     }
 }
@@ -442,11 +564,14 @@ void PopupWindow::OnLButtonUp(Gdiplus::Point pt) {
                 Close();
                 return;
             }
+            suppressImmediatePresent_ = true;
+            dirty_ = false;
             if (releasedFrom == HitZone::PillButton) {
                 OnPillClick();
             } else if (releasedFrom == HitZone::Content && releasedItemId >= 0) {
                 OnContentClick(pt, releasedItemId);
             }
+            suppressImmediatePresent_ = false;
         }
 
         if (hwnd_) {
@@ -478,61 +603,152 @@ void PopupWindow::UpdatePillAnimation(bool targetHovered) {
 
     if (!pillAnimActive_ && hwnd_) {
         pillAnimActive_ = true;
-        SetTimer(hwnd_, kHoverTimerId, 15, nullptr);
+        SyncAnimationTimer();
     }
 }
 
 void PopupWindow::OnTimer(UINT_PTR timerId) {
-    if (OnTimerTick(timerId)) {
-        return;
-    }
-    if (timerId != kHoverTimerId || !pillAnimActive_) {
+    if (timerId != kAnimTimerId) {
         return;
     }
 
-    const double elapsed = static_cast<double>(GetTickCount64() - pillAnimStartTick_);
-    const double t = std::clamp(elapsed / kHoverAnimDurationMs, 0.0, 1.0);
-    // Smooth ease-out cubic for crisp ~140ms hover transition.
-    const double eased = 1.0 - std::pow(1.0 - t, 3.0);
-    pillHoverProgress_ = pillHoverStart_ + (pillHoverTarget_ - pillHoverStart_) * static_cast<float>(eased);
+    const ULONGLONG nowTick = GetTickCount64();
+    bool needsRender = false;
 
-    if (t >= 1.0) {
-        pillHoverProgress_ = pillHoverTarget_;
-        pillAnimActive_ = false;
-        KillTimer(hwnd_, kHoverTimerId);
+    if (pillAnimActive_) {
+        const double elapsed = static_cast<double>(nowTick - pillAnimStartTick_);
+        const double t = std::clamp(elapsed / kHoverAnimDurationMs, 0.0, 1.0);
+        // Smooth ease-out cubic for crisp ~140ms hover transition.
+        const double eased = 1.0 - std::pow(1.0 - t, 3.0);
+        pillHoverProgress_ = pillHoverStart_ + (pillHoverTarget_ - pillHoverStart_) * static_cast<float>(eased);
+
+        if (t >= 1.0) {
+            pillHoverProgress_ = pillHoverTarget_;
+            pillAnimActive_ = false;
+        }
+        needsRender = true;
     }
 
-    RenderAndPresent();
+    if (OnAnimationTick(nowTick)) {
+        needsRender = true;
+    }
+
+    SyncAnimationTimer();
+
+    if (needsRender) {
+        RenderAndPresent();
+    }
+}
+
+void PopupWindow::EnsureCachedResources() {
+    if (pillTextBrush_) {
+        return;
+    }
+
+    pillSemiboldFamily_ = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI Semibold");
+    pillFallbackFamily_ = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI");
+    if (pillSemiboldFamily_ && pillSemiboldFamily_->GetLastStatus() == Gdiplus::Ok) {
+        pillFont_ = std::make_unique<Gdiplus::Font>(
+            pillSemiboldFamily_.get(), 11.0f, Gdiplus::FontStyleRegular, Gdiplus::UnitPoint);
+    } else if (pillFallbackFamily_ && pillFallbackFamily_->GetLastStatus() == Gdiplus::Ok) {
+        pillFont_ = std::make_unique<Gdiplus::Font>(
+            pillFallbackFamily_.get(), 11.0f, Gdiplus::FontStyleBold, Gdiplus::UnitPoint);
+    }
+
+    pillStringFormat_ = std::make_unique<Gdiplus::StringFormat>();
+    pillStringFormat_->SetAlignment(Gdiplus::StringAlignmentCenter);
+    pillStringFormat_->SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    pillStringFormat_->SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+    pillTextBrush_ = std::make_unique<Gdiplus::SolidBrush>(Gdiplus::Color(255, 0x1F, 0x15, 0x00));
+
+    bodyClipPath_ = std::make_unique<Gdiplus::GraphicsPath>();
+    AddBottomRoundedRectPath(*bodyClipPath_, LayoutMetrics::BodyRect(), LayoutMetrics::kCardRadius);
+
+    headerClipPath_ = std::make_unique<Gdiplus::GraphicsPath>();
+    AddTopRoundedRectPath(*headerClipPath_, LayoutMetrics::HeaderRect(), LayoutMetrics::kCardRadius);
+
+    reusablePath_ = std::make_unique<Gdiplus::GraphicsPath>();
+    reusableBrush_ = std::make_unique<Gdiplus::SolidBrush>(Gdiplus::Color(255, 255, 255, 255));
+    reusablePen_ = std::make_unique<Gdiplus::Pen>(Gdiplus::Color(255, 255, 255, 255), 1.0f);
+
+    pillShadowNormal_ = BuildPillShadowSprite(false);
+    pillShadowPressed_ = BuildPillShadowSprite(true);
+}
+
+void PopupWindow::DestroyCachedResources() {
+    staticLayerBits_.clear();
+    staticLayerValid_ = false;
+
+    pillShadowNormal_.reset();
+    pillShadowPressed_.reset();
+    pillFont_.reset();
+    pillSemiboldFamily_.reset();
+    pillFallbackFamily_.reset();
+    pillStringFormat_.reset();
+    pillTextBrush_.reset();
+    bodyClipPath_.reset();
+    headerClipPath_.reset();
+    reusablePath_.reset();
+    reusableBrush_.reset();
+    reusablePen_.reset();
+}
+
+void PopupWindow::EnsureStaticLayer() {
+    EnsureCachedResources();
+    if (staticLayerValid_ && staticLayerBits_.size() == surface_.ByteSize()) {
+        return;
+    }
+
+    Gdiplus::Graphics* g = surface_.ClearAndGetGraphics();
+    if (!g || surface_.ByteSize() == 0) {
+        return;
+    }
+
+    PaintCardShadow(*g);
+    PaintBodyStatic(*g);
+    PaintHeaderStatic(*g);
+    PaintRings(*g);
+    surface_.FlushGraphics(Gdiplus::FlushIntentionSync);
+
+    staticLayerBits_.resize(surface_.ByteSize());
+    std::memcpy(staticLayerBits_.data(), surface_.Bits(), surface_.ByteSize());
+    staticLayerValid_ = true;
 }
 
 void PopupWindow::RenderAndPresent(const POINT* dstPos) {
     if (!hwnd_) {
         return;
     }
+    dirty_ = false;
 
-    auto bitmap = surface_.CreateBackBufferBitmap();
-    if (!bitmap) {
+    EnsureStaticLayer();
+
+    Gdiplus::Graphics* g = staticLayerValid_
+        ? surface_.CopyStaticAndGetGraphics(staticLayerBits_.data(), staticLayerBits_.size())
+        : surface_.ClearAndGetGraphics();
+    if (!g) {
         return;
     }
 
-    {
-        Gdiplus::Graphics g(bitmap.get());
-        g.SetSmoothingMode(Gdiplus::SmoothingModeHighQuality);
-        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
-        g.SetCompositingMode(Gdiplus::CompositingModeSourceOver);
-        g.SetCompositingQuality(Gdiplus::CompositingQualityHighQuality);
-        g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
-
-        PaintCardShadow(g);
-        PaintBody(g);
-        PaintHeader(g);
-        PaintRings(g);
-        PaintCloseButton(g);
-        PaintPillButton(g);
-
-        g.Flush(Gdiplus::FlushIntentionSync);
+    if (bodyClipPath_) {
+        const Gdiplus::GraphicsState saved = g->Save();
+        g->SetClip(bodyClipPath_.get());
+        PaintContent(*g, LayoutMetrics::ContentRect());
+        g->Restore(saved);
     }
 
+    if (headerClipPath_) {
+        const Gdiplus::GraphicsState saved = g->Save();
+        g->SetClip(headerClipPath_.get());
+        PaintHeaderContent(*g, LayoutMetrics::HeaderRect());
+        g->Restore(saved);
+    }
+
+    PaintCloseButton(*g);
+    PaintPillButton(*g);
+
+    surface_.FlushGraphics(Gdiplus::FlushIntentionSync);
     surface_.Present(hwnd_, dstPos);
 }
 
@@ -566,7 +782,7 @@ void PopupWindow::PaintCardShadow(Gdiplus::Graphics& g) const {
     }
 }
 
-void PopupWindow::PaintBody(Gdiplus::Graphics& g) {
+void PopupWindow::PaintBodyStatic(Gdiplus::Graphics& g) {
     const auto body = LayoutMetrics::BodyRect();
 
     Gdiplus::GraphicsPath bodyPath;
@@ -598,14 +814,13 @@ void PopupWindow::PaintBody(Gdiplus::Graphics& g) {
     Gdiplus::Pen borderPen(Gdiplus::Color(20, 255, 255, 255), 1.0f);
     g.DrawPath(&borderPen, &borderPath);
 
-    // Clean extensibility hook for custom content inside (56, 140, 380, 385), clipped to body.
     const Gdiplus::GraphicsState saved = g.Save();
     g.SetClip(&bodyPath);
-    PaintContent(g, LayoutMetrics::ContentRect());
+    PaintStaticBodyContent(g, LayoutMetrics::ContentRect());
     g.Restore(saved);
 }
 
-void PopupWindow::PaintHeader(Gdiplus::Graphics& g) {
+void PopupWindow::PaintHeaderStatic(Gdiplus::Graphics& g) const {
     const auto header = LayoutMetrics::HeaderRect();
 
     Gdiplus::GraphicsPath headerPath;
@@ -645,12 +860,6 @@ void PopupWindow::PaintHeader(Gdiplus::Graphics& g) {
     // Bottom divider seam at y = 123.5 (1.2px stroke) in RGBA(0, 0, 0, 165).
     Gdiplus::Pen seamPen(Gdiplus::Color(165, 0, 0, 0), 1.2f);
     g.DrawLine(&seamPen, header.X, header.GetBottom() - 0.5f, header.GetRight(), header.GetBottom() - 0.5f);
-
-    // Custom header controls (month name, navigation arrows, year) inside header band.
-    const Gdiplus::GraphicsState saved = g.Save();
-    g.SetClip(&headerPath);
-    PaintHeaderContent(g, header);
-    g.Restore(saved);
 }
 
 void PopupWindow::PaintRings(Gdiplus::Graphics& g) const {
@@ -801,33 +1010,43 @@ void PopupWindow::PaintCloseButton(Gdiplus::Graphics& g) const {
     const bool pressed = (pressedZone_ == HitZone::CloseButton && isPressedInside_);
     const bool hovered = (!pressed && pressedZone_ == HitZone::None && hoveredZone_ == HitZone::CloseButton);
 
-    if (pressed) {
-        Gdiplus::SolidBrush bgBrush(Gdiplus::Color(95, 0, 0, 0));
-        g.FillEllipse(&bgBrush, closeRect);
-    } else if (hovered) {
-        Gdiplus::SolidBrush bgBrush(Gdiplus::Color(55, 0, 0, 0));
-        g.FillEllipse(&bgBrush, closeRect);
+    if (reusableBrush_) {
+        if (pressed) {
+            reusableBrush_->SetColor(Gdiplus::Color(95, 0, 0, 0));
+            g.FillEllipse(reusableBrush_.get(), closeRect);
+        } else if (hovered) {
+            reusableBrush_->SetColor(Gdiplus::Color(55, 0, 0, 0));
+            g.FillEllipse(reusableBrush_.get(), closeRect);
 
-        Gdiplus::RectF borderRect = closeRect;
-        borderRect.Inflate(-0.5f, -0.5f);
-        Gdiplus::Pen borderPen(Gdiplus::Color(45, 255, 255, 255), 1.0f);
-        g.DrawEllipse(&borderPen, borderRect);
+            if (reusablePen_) {
+                Gdiplus::RectF borderRect = closeRect;
+                borderRect.Inflate(-0.5f, -0.5f);
+                reusablePen_->SetColor(Gdiplus::Color(45, 255, 255, 255));
+                reusablePen_->SetWidth(1.0f);
+                g.DrawEllipse(reusablePen_.get(), borderRect);
+            }
+        }
     }
 
-    const BYTE crossAlpha = pressed ? 245 : (hovered ? 235 : 170);
-    const float yShift = pressed ? 0.5f : 0.0f;
-    const float inset = LayoutMetrics::kCloseCrossInset;
+    if (reusablePen_) {
+        const BYTE crossAlpha = pressed ? 245 : (hovered ? 235 : 170);
+        const float yShift = pressed ? 0.5f : 0.0f;
+        const float inset = LayoutMetrics::kCloseCrossInset;
 
-    const float x0 = closeRect.X + inset;
-    const float x1 = closeRect.GetRight() - inset;
-    const float y0 = closeRect.Y + inset + yShift;
-    const float y1 = closeRect.GetBottom() - inset + yShift;
+        const float x0 = closeRect.X + inset;
+        const float x1 = closeRect.GetRight() - inset;
+        const float y0 = closeRect.Y + inset + yShift;
+        const float y1 = closeRect.GetBottom() - inset + yShift;
 
-    Gdiplus::Pen crossPen(Gdiplus::Color(crossAlpha, 255, 255, 255), 1.85f);
-    crossPen.SetStartCap(Gdiplus::LineCapRound);
-    crossPen.SetEndCap(Gdiplus::LineCapRound);
-    g.DrawLine(&crossPen, x0, y0, x1, y1);
-    g.DrawLine(&crossPen, x1, y0, x0, y1);
+        reusablePen_->SetColor(Gdiplus::Color(crossAlpha, 255, 255, 255));
+        reusablePen_->SetWidth(1.85f);
+        reusablePen_->SetStartCap(Gdiplus::LineCapRound);
+        reusablePen_->SetEndCap(Gdiplus::LineCapRound);
+        g.DrawLine(reusablePen_.get(), x0, y0, x1, y1);
+        g.DrawLine(reusablePen_.get(), x1, y0, x0, y1);
+        reusablePen_->SetStartCap(Gdiplus::LineCapFlat);
+        reusablePen_->SetEndCap(Gdiplus::LineCapFlat);
+    }
 }
 
 void PopupWindow::PaintPillButton(Gdiplus::Graphics& g) const {
@@ -835,39 +1054,25 @@ void PopupWindow::PaintPillButton(Gdiplus::Graphics& g) const {
     const float offsetY = pressed ? LayoutMetrics::kPillPressedOffsetY : 0.0f;
     const auto pillRect = LayoutMetrics::PillRect(offsetY);
 
-    // 1. Multi-layer drop shadow underneath pill.
-    {
-        const int layers = pressed ? 8 : 13;
-        const float maxSpread = pressed ? 7.0f : 13.0f;
-        const float shadowOffsetY = pressed ? 3.0f : 7.0f;
-        const float baseAlpha = pressed ? 24.0f : 28.0f;
+    // 1. Pre-baked multi-layer drop shadow sprite underneath pill.
+    Gdiplus::Bitmap* shadowSprite = pressed ? pillShadowPressed_.get() : pillShadowNormal_.get();
+    if (shadowSprite) {
+        g.DrawImage(
+            shadowSprite,
+            pillRect.X - kPillSpritePadX,
+            pillRect.Y - kPillSpritePadY,
+            static_cast<float>(kPillSpriteW),
+            static_cast<float>(kPillSpriteH)
+        );
+    }
 
-        for (int i = layers; i >= 1; --i) {
-            const float ratio = static_cast<float>(i) / static_cast<float>(layers);
-            const float spread = maxSpread * ratio;
-            const float oneMinus = 1.0f - ratio;
-            const BYTE alpha = static_cast<BYTE>(std::clamp(std::lround(oneMinus * oneMinus * baseAlpha), 0L, 255L));
-            if (alpha == 0) {
-                continue;
-            }
-
-            const Gdiplus::RectF shadowRect(
-                pillRect.X - 0.75f * spread,
-                pillRect.Y - 0.35f * spread + shadowOffsetY,
-                pillRect.Width + 1.50f * spread,
-                pillRect.Height + 1.35f * spread
-            );
-            const float shadowRadius = shadowRect.Height * 0.5f;
-
-            Gdiplus::GraphicsPath shadowPath;
-            AddRoundedRectPath(shadowPath, shadowRect, shadowRadius);
-            Gdiplus::SolidBrush shadowBrush(Gdiplus::Color(alpha, 0, 0, 0));
-            g.FillPath(&shadowBrush, &shadowPath);
-        }
+    if (!reusablePath_) {
+        return;
     }
 
     // 2. Pill vertical fill gradient (Normal <-> Hover animated ~140ms, or Pressed).
-    Gdiplus::GraphicsPath pillPath;
+    Gdiplus::GraphicsPath& pillPath = *reusablePath_;
+    pillPath.Reset();
     AddRoundedRectPath(pillPath, pillRect, LayoutMetrics::kPillRadius);
 
     Gdiplus::Color stop0, stop1, stop2;
@@ -894,12 +1099,19 @@ void PopupWindow::PaintPillButton(Gdiplus::Graphics& g) const {
     fillBrush.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
     g.FillPath(&fillBrush, &pillPath);
 
-    // 3. Top inner specular rim (1px inset, 1.4px stroke): 0.0 RGBA(255,255,255,145/80) -> 0.45 0.
+    // 3. Outer border: 1.0px RGBA(130, 78, 0, 110) before resetting reusablePath_.
+    if (reusablePen_) {
+        reusablePen_->SetColor(Gdiplus::Color(110, 130, 78, 0));
+        reusablePen_->SetWidth(1.0f);
+        g.DrawPath(reusablePen_.get(), &pillPath);
+    }
+
+    // 4. Top inner specular rim (1px inset, 1.4px stroke): 0.0 RGBA(255,255,255,145/80) -> 0.45 0.
     {
         Gdiplus::RectF rimRect = pillRect;
         rimRect.Inflate(-1.0f, -1.0f);
-        Gdiplus::GraphicsPath rimPath;
-        AddRoundedRectPath(rimPath, rimRect, LayoutMetrics::kPillRadius - 1.0f);
+        pillPath.Reset();
+        AddRoundedRectPath(pillPath, rimRect, LayoutMetrics::kPillRadius - 1.0f);
 
         const BYTE rimAlpha = pressed ? 80 : 145;
         Gdiplus::LinearGradientBrush rimBrush(
@@ -918,39 +1130,18 @@ void PopupWindow::PaintPillButton(Gdiplus::Graphics& g) const {
         rimBrush.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
 
         Gdiplus::Pen rimPen(&rimBrush, 1.4f);
-        g.DrawPath(&rimPen, &rimPath);
-    }
-
-    // 4. Outer border: 1.0px RGBA(130, 78, 0, 110).
-    {
-        Gdiplus::Pen borderPen(Gdiplus::Color(110, 130, 78, 0), 1.0f);
-        g.DrawPath(&borderPen, &pillPath);
+        g.DrawPath(&rimPen, &pillPath);
     }
 
     // 5. Centered label text: Segoe UI 11pt DemiBold (600), #1F1500.
-    if (!config_.pillLabel.empty()) {
-        Gdiplus::FontFamily semiboldFamily(L"Segoe UI Semibold");
-        Gdiplus::FontFamily regularFamily(L"Segoe UI");
-
-        const bool hasSemibold = (semiboldFamily.GetLastStatus() == Gdiplus::Ok);
-        const Gdiplus::FontFamily& family = hasSemibold ? semiboldFamily : regularFamily;
-        const int fontStyle = hasSemibold ? Gdiplus::FontStyleRegular : Gdiplus::FontStyleBold;
-
-        Gdiplus::Font font(&family, 11.0f, fontStyle, Gdiplus::UnitPoint);
-        Gdiplus::SolidBrush textBrush(Gdiplus::Color(255, 0x1F, 0x15, 0x00));
-
-        Gdiplus::StringFormat fmt;
-        fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
-        fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-        fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-
+    if (!config_.pillLabel.empty() && pillFont_ && pillStringFormat_ && pillTextBrush_) {
         g.DrawString(
             config_.pillLabel.c_str(),
             static_cast<INT>(config_.pillLabel.size()),
-            &font,
+            pillFont_.get(),
             pillRect,
-            &fmt,
-            &textBrush
+            pillStringFormat_.get(),
+            pillTextBrush_.get()
         );
     }
 }

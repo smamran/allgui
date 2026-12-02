@@ -4,6 +4,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"golang.org/x/image/font"
@@ -32,13 +33,15 @@ type RenderState struct {
 
 // ContentHooks exposes modular hooks for rendering and hit-testing inside ContentRect (56, 140, 380, 385).
 type ContentHooks struct {
-	PaintContent   func(canvas *gfx.Canvas, contentRect gfx.Rect, state RenderState)
-	HitTestContent func(x, y float64, contentRect gfx.Rect) bool
-	OnContentDown  func(x, y float64, contentRect gfx.Rect) bool
-	OnContentMove  func(x, y float64, contentRect gfx.Rect) bool
-	OnContentUp    func(x, y float64, contentRect gfx.Rect) bool
-	OnContentLeave func() bool
-	OnDPIChanged   func(dpi uint32)
+	PaintContent        func(canvas *gfx.Canvas, contentRect gfx.Rect, state RenderState)
+	PaintStaticContent  func(canvas *gfx.Canvas, contentRect gfx.Rect)
+	PaintDynamicContent func(canvas *gfx.Canvas, contentRect gfx.Rect, state RenderState)
+	HitTestContent      func(x, y float64, contentRect gfx.Rect) bool
+	OnContentDown       func(x, y float64, contentRect gfx.Rect) bool
+	OnContentMove       func(x, y float64, contentRect gfx.Rect) bool
+	OnContentUp         func(x, y float64, contentRect gfx.Rect) bool
+	OnContentLeave      func() bool
+	OnDPIChanged        func(dpi uint32)
 }
 
 // Fonts holds the preloaded TrueType font faces used across the popup chrome.
@@ -163,6 +166,14 @@ func RenderBase(canvas *gfx.Canvas) {
 	paintBindingRings(canvas)
 }
 
+// RenderBaseWithHooks renders the static popup backdrop plus any static content layers hooks expose.
+func RenderBaseWithHooks(canvas *gfx.Canvas, hooks ContentHooks) {
+	RenderBase(canvas)
+	if hooks.PaintStaticContent != nil {
+		hooks.PaintStaticContent(canvas, ContentRect)
+	}
+}
+
 // RenderFrame renders the complete layered popup card into canvas.
 func RenderFrame(canvas *gfx.Canvas, state RenderState, pillFont font.Face, hooks ContentHooks) {
 	RenderFrameWithFonts(canvas, state, Fonts{Pill: pillFont, Month: pillFont, Year: pillFont}, hooks)
@@ -171,17 +182,25 @@ func RenderFrame(canvas *gfx.Canvas, state RenderState, pillFont font.Face, hook
 // RenderFrameWithFonts renders the complete layered popup card using explicit header and pill fonts.
 func RenderFrameWithFonts(canvas *gfx.Canvas, state RenderState, fonts Fonts, hooks ContentHooks) {
 	RenderBase(canvas)
-	renderOverlay(canvas, state, fonts, hooks)
+	renderOverlay(canvas, state, fonts, hooks, false)
 }
 
 // RenderWithBase copies a pre-rendered static base canvas and paints only dynamic layers on top.
 func RenderWithBase(canvas, base *gfx.Canvas, state RenderState, fonts Fonts, hooks ContentHooks) {
 	canvas.CopyFrom(base)
-	renderOverlay(canvas, state, fonts, hooks)
+	renderOverlay(canvas, state, fonts, hooks, false)
 }
 
-func renderOverlay(canvas *gfx.Canvas, state RenderState, fonts Fonts, hooks ContentHooks) {
-	if hooks.PaintContent != nil {
+// RenderWithDynamicBase copies a pre-rendered static base canvas (including PaintStaticContent) and paints dynamic layers.
+func RenderWithDynamicBase(canvas, base *gfx.Canvas, state RenderState, fonts Fonts, hooks ContentHooks) {
+	canvas.CopyFrom(base)
+	renderOverlay(canvas, state, fonts, hooks, hooks.PaintDynamicContent != nil)
+}
+
+func renderOverlay(canvas *gfx.Canvas, state RenderState, fonts Fonts, hooks ContentHooks, useDynamicHook bool) {
+	if useDynamicHook && hooks.PaintDynamicContent != nil {
+		hooks.PaintDynamicContent(canvas, ContentRect, state)
+	} else if hooks.PaintContent != nil {
 		hooks.PaintContent(canvas, ContentRect, state)
 	}
 	paintHeaderControls(canvas, state, fonts)
@@ -441,21 +460,62 @@ func paintCloseButton(canvas *gfx.Canvas, state RenderState) {
 	canvas.StrokeCrossX(xRect, 1.85, gfx.RGBA(255, 255, 255, xAlpha))
 }
 
-func paintPillButton(canvas *gfx.Canvas, state RenderState, pillFont font.Face) {
-	pillRect := PillRect(state.PillPressed)
-	pillRadii := gfx.UniformRadii(PillRadius)
+type pillShadowKey struct {
+	scaleBits uint64
+	pressed   bool
+}
 
-	// Multi-layer drop shadow underneath.
+type cachedPillShadow struct {
+	dx, dy int
+	sprite *gfx.Sprite
+}
+
+var (
+	pillShadowMu    sync.Mutex
+	pillShadowCache = make(map[pillShadowKey]cachedPillShadow, 4)
+)
+
+func getPillShadowSprite(scale float64, pressed bool) cachedPillShadow {
+	key := pillShadowKey{
+		scaleBits: math.Float64bits(scale),
+		pressed:   pressed,
+	}
+	pillShadowMu.Lock()
+	if ent, ok := pillShadowCache[key]; ok {
+		pillShadowMu.Unlock()
+		return ent
+	}
+	pillShadowMu.Unlock()
+
+	pillRect := PillRect(pressed)
 	layers := 13
 	maxSpread := 13.0
 	offsetY := 7.0
 	baseAlpha := 28.0
-	if state.PillPressed {
+	if pressed {
 		layers = 8
 		maxSpread = 7.0
 		offsetY = 3.0
 		baseAlpha = 24.0
 	}
+
+	minLogX := pillRect.X - 0.75*maxSpread - 2.0
+	minLogY := pillRect.Y - 0.35*maxSpread + offsetY - 2.0
+	if minLogY > pillRect.Y-2.0 {
+		minLogY = pillRect.Y - 2.0
+	}
+	maxLogX := pillRect.Right() + 0.75*maxSpread + 2.0
+	maxLogY := pillRect.Bottom() + maxSpread + offsetY + 2.0
+
+	px0 := int(math.Floor(minLogX * scale))
+	py0 := int(math.Floor(minLogY * scale))
+	px1 := int(math.Ceil(maxLogX * scale))
+	py1 := int(math.Ceil(maxLogY * scale))
+
+	offX := float64(px0) / scale
+	offY := float64(py0) / scale
+	localCanvas := gfx.NewScaledCanvas(px1-px0, py1-py0, scale)
+
 	for i := layers; i >= 1; i-- {
 		ratio := float64(i) / float64(layers)
 		spread := maxSpread * ratio
@@ -468,9 +528,32 @@ func paintPillButton(canvas *gfx.Canvas, state RenderState, pillFont font.Face) 
 			-0.35*spread+offsetY,
 			+0.75*spread,
 			+spread+offsetY,
-		)
-		canvas.FillRoundedRect(sr, gfx.UniformRadii(PillRadius+0.5*spread), gfx.Solid(gfx.RGBA(0, 0, 0, alpha)))
+		).Translate(-offX, -offY)
+		localCanvas.FillRoundedRect(sr, gfx.UniformRadii(PillRadius+0.5*spread), gfx.Solid(gfx.RGBA(0, 0, 0, alpha)))
 	}
+
+	ent := cachedPillShadow{
+		dx:     px0,
+		dy:     py0,
+		sprite: gfx.NewSpriteFromCanvas(localCanvas),
+	}
+
+	pillShadowMu.Lock()
+	if len(pillShadowCache) >= 16 {
+		clear(pillShadowCache)
+	}
+	pillShadowCache[key] = ent
+	pillShadowMu.Unlock()
+	return ent
+}
+
+func paintPillButton(canvas *gfx.Canvas, state RenderState, pillFont font.Face) {
+	pillRect := PillRect(state.PillPressed)
+	pillRadii := gfx.UniformRadii(PillRadius)
+
+	// Multi-layer drop shadow underneath (cached sprite per scale/pressed state).
+	shadow := getPillShadowSprite(canvas.EffectiveScale(), state.PillPressed)
+	canvas.DrawSprite(shadow.dx, shadow.dy, shadow.sprite, 1.0)
 
 	// Vertical fill gradient (smoothly interpolated on hover).
 	var topCol, midCol, botCol gfx.Color

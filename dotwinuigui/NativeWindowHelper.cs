@@ -3,6 +3,7 @@ using Microsoft.UI.Composition;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Windows.Foundation;
 using Windows.Graphics;
@@ -251,13 +252,27 @@ public static partial class NativeWindowHelper
         return appWindow;
     }
 
+    private static readonly ConcurrentDictionary<nint, bool> ClickThroughCache = new();
+    private static readonly ConcurrentDictionary<nint, double> DpiScaleCache = new();
+
     /// <summary>
     /// Returns the DPI scale factor (1.0 at 96 DPI) for <paramref name="hwnd"/>.
     /// </summary>
     public static double GetDpiScale(nint hwnd)
     {
         uint dpi = GetDpiForWindow(hwnd);
-        return dpi == 0 ? 1.0 : dpi / 96.0;
+        double scale = dpi == 0 ? 1.0 : dpi / 96.0;
+        DpiScaleCache[hwnd] = scale;
+        return scale;
+    }
+
+    /// <summary>
+    /// Releases cached per-window native state when a window closes.
+    /// </summary>
+    public static void ClearWindowCache(nint hwnd)
+    {
+        ClickThroughCache.TryRemove(hwnd, out _);
+        DpiScaleCache.TryRemove(hwnd, out _);
     }
 
     /// <summary>
@@ -266,11 +281,17 @@ public static partial class NativeWindowHelper
     /// </summary>
     public static void SetClickThrough(nint hwnd, bool clickThrough)
     {
+        if (ClickThroughCache.TryGetValue(hwnd, out bool current) && current == clickThrough)
+        {
+            return;
+        }
+
         uint exStyle = unchecked((uint)GetWindowLongPtr(hwnd, GWL_EXSTYLE));
         uint target = clickThrough
             ? (exStyle | WS_EX_LAYERED | WS_EX_TRANSPARENT)
             : (exStyle & ~(WS_EX_LAYERED | WS_EX_TRANSPARENT));
 
+        ClickThroughCache[hwnd] = clickThrough;
         if (target != exStyle)
         {
             SetWindowLongPtr(hwnd, GWL_EXSTYLE, unchecked((nint)target));
@@ -283,20 +304,28 @@ public static partial class NativeWindowHelper
     }
 
     /// <summary>
+    /// Queries raw screen cursor position for <paramref name="hwnd"/> change detection.
+    /// </summary>
+    public static bool TryGetCursorInWindowDip(nint hwnd, out Point dipPoint, out POINT screenCursor)
+    {
+        dipPoint = default;
+        if (!GetCursorPos(out screenCursor) || !GetWindowRect(hwnd, out RECT rect))
+        {
+            return false;
+        }
+
+        double scale = DpiScaleCache.TryGetValue(hwnd, out double cached) ? cached : GetDpiScale(hwnd);
+        dipPoint = new Point((screenCursor.X - rect.Left) / scale, (screenCursor.Y - rect.Top) / scale);
+        return true;
+    }
+
+    /// <summary>
     /// Converts the current screen cursor position into logical DIP coordinates relative to <paramref name="hwnd"/>.
     /// Returns false if cursor or window bounds could not be queried.
     /// </summary>
     public static bool TryGetCursorInWindowDip(nint hwnd, out Point dipPoint)
     {
-        dipPoint = default;
-        if (!GetCursorPos(out POINT cursor) || !GetWindowRect(hwnd, out RECT rect))
-        {
-            return false;
-        }
-
-        double scale = GetDpiScale(hwnd);
-        dipPoint = new Point((cursor.X - rect.Left) / scale, (cursor.Y - rect.Top) / scale);
-        return true;
+        return TryGetCursorInWindowDip(hwnd, out dipPoint, out _);
     }
 
     /// <summary>

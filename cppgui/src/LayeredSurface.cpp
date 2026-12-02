@@ -44,11 +44,41 @@ bool LayeredSurface::Create(int width, int height) {
     oldBitmap_ = SelectObject(memDC_, dib_);
     width_ = width;
     height_ = height;
-    std::memset(bits_, 0, static_cast<size_t>(width_) * static_cast<size_t>(height_) * 4);
+    byteSize_ = static_cast<std::size_t>(width_) * static_cast<std::size_t>(height_) * 4u;
+    std::memset(bits_, 0, byteSize_);
+
+    const int stride = width_ * 4;
+    backBitmap_ = std::make_unique<Gdiplus::Bitmap>(
+        width_,
+        height_,
+        stride,
+        PixelFormat32bppPARGB,
+        static_cast<BYTE*>(bits_)
+    );
+    if (!backBitmap_ || backBitmap_->GetLastStatus() != Gdiplus::Ok) {
+        Destroy();
+        return false;
+    }
+    backBitmap_->SetResolution(96.0f, 96.0f);
+
+    graphics_ = std::unique_ptr<Gdiplus::Graphics>(Gdiplus::Graphics::FromImage(backBitmap_.get()));
+    if (!graphics_ || graphics_->GetLastStatus() != Gdiplus::Ok) {
+        Destroy();
+        return false;
+    }
+
+    graphics_->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    graphics_->SetPixelOffsetMode(Gdiplus::PixelOffsetModeDefault);
+    graphics_->SetCompositingMode(Gdiplus::CompositingModeSourceOver);
+    graphics_->SetCompositingQuality(Gdiplus::CompositingQualityHighSpeed);
+    graphics_->SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
     return true;
 }
 
 void LayeredSurface::Destroy() {
+    graphics_.reset();
+    backBitmap_.reset();
+
     if (memDC_ && oldBitmap_) {
         SelectObject(memDC_, oldBitmap_);
         oldBitmap_ = nullptr;
@@ -62,26 +92,31 @@ void LayeredSurface::Destroy() {
         memDC_ = nullptr;
     }
     bits_ = nullptr;
+    byteSize_ = 0;
     width_ = 0;
     height_ = 0;
 }
 
-std::unique_ptr<Gdiplus::Bitmap> LayeredSurface::CreateBackBufferBitmap() {
-    if (!bits_ || width_ <= 0 || height_ <= 0) {
+Gdiplus::Graphics* LayeredSurface::ClearAndGetGraphics() {
+    if (!bits_ || !graphics_ || byteSize_ == 0) {
         return nullptr;
     }
+    std::memset(bits_, 0, byteSize_);
+    return graphics_.get();
+}
 
-    // Ensure every untouched pixel starts at exact premultiplied (0, 0, 0, 0).
-    std::memset(bits_, 0, static_cast<size_t>(width_) * static_cast<size_t>(height_) * 4);
+Gdiplus::Graphics* LayeredSurface::CopyStaticAndGetGraphics(const void* srcBits, std::size_t byteSize) {
+    if (!bits_ || !graphics_ || !srcBits || byteSize != byteSize_ || byteSize_ == 0) {
+        return ClearAndGetGraphics();
+    }
+    std::memcpy(bits_, srcBits, byteSize_);
+    return graphics_.get();
+}
 
-    const int stride = width_ * 4;
-    return std::make_unique<Gdiplus::Bitmap>(
-        width_,
-        height_,
-        stride,
-        PixelFormat32bppPARGB,
-        static_cast<BYTE*>(bits_)
-    );
+void LayeredSurface::FlushGraphics(Gdiplus::FlushIntention intention) const {
+    if (graphics_) {
+        graphics_->Flush(intention);
+    }
 }
 
 bool LayeredSurface::Present(HWND hwnd, const POINT* dstPos) const {

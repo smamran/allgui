@@ -43,4 +43,5 @@ target_link_libraries(cppgui PRIVATE
     gdi32
     gdiplus
     ole32
+    winmm
 )

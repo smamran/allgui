@@ -15,31 +15,65 @@ namespace {
 constexpr int kColumnCount = 7;
 constexpr int kRowCount = 6;
 
-void drawFourPointStar(QPainter& painter, const QPointF& center, qreal radius, qreal rotation, const QColor& color) {
-    if (radius <= 0.3 || color.alpha() <= 0) {
-        return;
-    }
+const QPainterPath& unitFourPointStarPath() {
+    static const QPainterPath star = []() {
+        constexpr qreal outer = 1.0;
+        constexpr qreal inner = 0.28;
+        QPainterPath path;
+        path.moveTo(0.0, -outer);
+        path.quadTo(inner * 0.45, -inner * 0.45, outer, 0.0);
+        path.quadTo(inner * 0.45, inner * 0.45, 0.0, outer);
+        path.quadTo(-inner * 0.45, inner * 0.45, -outer, 0.0);
+        path.quadTo(-inner * 0.45, -inner * 0.45, 0.0, -outer);
+        path.closeSubpath();
+        return path;
+    }();
+    return star;
+}
 
-    painter.save();
-    painter.translate(center);
-    painter.rotate(qRadiansToDegrees(rotation));
+const QPixmap& glitterGlowSprite() {
+    static const QPixmap sprite = []() {
+        constexpr int size = 128;
+        constexpr qreal half = size * 0.5;
+        QPixmap img(size, size);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QRadialGradient grad(QPointF(half, half), half - 2.0);
+        QColor core = CalendarShellTheme::CalendarGlitterCore;
+        core.setAlpha(115);
+        QColor gold = CalendarShellTheme::CalendarGlitterGold;
+        gold.setAlpha(72);
+        QColor amber = CalendarShellTheme::CalendarGlitterAmber;
+        amber.setAlpha(26);
+        QColor outer = amber;
+        outer.setAlpha(0);
+        grad.setColorAt(0.00, core);
+        grad.setColorAt(0.38, gold);
+        grad.setColorAt(0.72, amber);
+        grad.setColorAt(1.00, outer);
+        p.setPen(Qt::NoPen);
+        p.setBrush(grad);
+        p.drawEllipse(QPointF(half, half), half - 2.0, half - 2.0);
+        p.end();
+        return img;
+    }();
+    return sprite;
+}
 
-    const qreal outer = radius;
-    const qreal inner = radius * 0.28;
-
-    QPainterPath star;
-    star.moveTo(0.0, -outer);
-    star.quadTo(inner * 0.45, -inner * 0.45, outer, 0.0);
-    star.quadTo(inner * 0.45, inner * 0.45, 0.0, outer);
-    star.quadTo(-inner * 0.45, inner * 0.45, -outer, 0.0);
-    star.quadTo(-inner * 0.45, -inner * 0.45, 0.0, -outer);
-    star.closeSubpath();
-
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(color);
-    painter.drawPath(star);
-
-    painter.restore();
+const QString& dayLabel(int day) {
+    static const QString labels[32] = {
+        QString(),
+        QStringLiteral("1"),  QStringLiteral("2"),  QStringLiteral("3"),  QStringLiteral("4"),
+        QStringLiteral("5"),  QStringLiteral("6"),  QStringLiteral("7"),  QStringLiteral("8"),
+        QStringLiteral("9"),  QStringLiteral("10"), QStringLiteral("11"), QStringLiteral("12"),
+        QStringLiteral("13"), QStringLiteral("14"), QStringLiteral("15"), QStringLiteral("16"),
+        QStringLiteral("17"), QStringLiteral("18"), QStringLiteral("19"), QStringLiteral("20"),
+        QStringLiteral("21"), QStringLiteral("22"), QStringLiteral("23"), QStringLiteral("24"),
+        QStringLiteral("25"), QStringLiteral("26"), QStringLiteral("27"), QStringLiteral("28"),
+        QStringLiteral("29"), QStringLiteral("30"), QStringLiteral("31")
+    };
+    return (day >= 1 && day <= 31) ? labels[day] : labels[0];
 }
 
 qreal computeGlitterFade(qreal progress) {
@@ -320,6 +354,34 @@ void CalendarGridWidget::paintWeekdayHeaders(QPainter& painter) const {
     painter.drawLine(QPointF(6.0, sepY), QPointF(static_cast<qreal>(width()) - 6.0, sepY));
 }
 
+void CalendarGridWidget::ensureWeekdayCache(qreal dpr) const {
+    const int cacheH = qCeil(static_cast<qreal>(CalendarShellTheme::WeekdayHeaderHeight) + 3.0);
+    const QSize targetSize(width(), qMin(height(), cacheH));
+    if (targetSize.isEmpty()) {
+        return;
+    }
+    if (!m_weekdayCache.isNull()
+        && m_cachedWeekdaySize == targetSize
+        && qFuzzyCompare(m_cachedWeekdayDpr, dpr)) {
+        return;
+    }
+
+    const QSize pixSize(qRound(targetSize.width() * dpr), qRound(targetSize.height() * dpr));
+    QPixmap cache(pixSize);
+    cache.setDevicePixelRatio(dpr);
+    cache.fill(Qt::transparent);
+
+    QPainter wp(&cache);
+    wp.setRenderHint(QPainter::Antialiasing, true);
+    wp.setRenderHint(QPainter::TextAntialiasing, true);
+    paintWeekdayHeaders(wp);
+    wp.end();
+
+    m_weekdayCache = cache;
+    m_cachedWeekdaySize = targetSize;
+    m_cachedWeekdayDpr = dpr;
+}
+
 void CalendarGridWidget::paintGlitterGlow(QPainter& painter, const QRectF& todayPill) const {
     if (!m_glitterActive || m_glitterAlpha <= 0.001 || todayPill.isEmpty()) {
         return;
@@ -331,28 +393,15 @@ void CalendarGridWidget::paintGlitterGlow(QPainter& painter, const QRectF& today
 
     painter.save();
 
-    // 1. Soft pulsing amber glow centered on today's cell
+    // 1. Soft pulsing amber glow centered on today's cell (pre-baked radial sprite)
     const qreal pulse = 1.0 + 0.14 * qSin(elapsedSec * 7.5);
-    const qreal glowRadius = 38.0 * pulse;
-    QRadialGradient glowGrad(center, glowRadius);
-
-    QColor core = CalendarShellTheme::CalendarGlitterCore;
-    core.setAlpha(qRound(115.0 * m_glitterAlpha));
-    QColor gold = CalendarShellTheme::CalendarGlitterGold;
-    gold.setAlpha(qRound(72.0 * m_glitterAlpha));
-    QColor amber = CalendarShellTheme::CalendarGlitterAmber;
-    amber.setAlpha(qRound(26.0 * m_glitterAlpha));
-    QColor outer = amber;
-    outer.setAlpha(0);
-
-    glowGrad.setColorAt(0.00, core);
-    glowGrad.setColorAt(0.38, gold);
-    glowGrad.setColorAt(0.72, amber);
-    glowGrad.setColorAt(1.00, outer);
-
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(glowGrad);
-    painter.drawEllipse(center, glowRadius, glowRadius);
+    const qreal glowRadius = 38.0 * pulse * (64.0 / 62.0);
+    const QPixmap& glow = glitterGlowSprite();
+    painter.setOpacity(qBound<qreal>(0.0, m_glitterAlpha, 1.0));
+    painter.drawPixmap(QRectF(center.x() - glowRadius, center.y() - glowRadius,
+                              glowRadius * 2.0, glowRadius * 2.0),
+                       glow, QRectF(glow.rect()));
+    painter.setOpacity(1.0);
 
     // 2. Subtle expanding amber halo ring during early burst
     if (t < 0.65) {
@@ -417,29 +466,37 @@ void CalendarGridWidget::paintGlitterSparkles(QPainter& painter, const QRectF& t
     };
 
     painter.save();
+    painter.setPen(Qt::NoPen);
+    const QPainterPath& unitStar = unitFourPointStarPath();
+    const QTransform baseTx = painter.transform();
     const qreal easeOut = 1.0 - qPow(1.0 - t, 2.2);
     for (const GlitterSparkle& s : m_sparkles) {
         const qreal dist = s.startRadius + (s.endRadius - s.startRadius) * easeOut;
-        const QPointF pos(
-            center.x() + qCos(s.angle) * dist,
-            center.y() + qSin(s.angle) * dist + s.verticalDrift * easeOut
-        );
+        const qreal px = center.x() + qCos(s.angle) * dist;
+        const qreal py = center.y() + qSin(s.angle) * dist + s.verticalDrift * easeOut;
 
         const qreal twinkle = 0.45 + 0.55 * qSin(s.twinklePhase + elapsedSec * s.twinkleSpeed);
         const qreal sparkleAlpha = qBound(0.0, m_glitterAlpha * (0.35 + 0.65 * twinkle), 1.0);
         const qreal starRadius = s.baseSize * (0.65 + 0.45 * twinkle);
-
-        QColor starColor = palette[s.colorIndex];
-        starColor.setAlpha(qRound(255.0 * sparkleAlpha));
+        if (starRadius <= 0.3) {
+            continue;
+        }
 
         QColor haloColor = CalendarShellTheme::CalendarGlitterGold;
         haloColor.setAlpha(qRound(90.0 * sparkleAlpha));
-        painter.setPen(Qt::NoPen);
+        painter.setTransform(baseTx);
         painter.setBrush(haloColor);
-        painter.drawEllipse(pos, starRadius * 0.75, starRadius * 0.75);
+        painter.drawEllipse(QPointF(px, py), starRadius * 0.75, starRadius * 0.75);
 
-        drawFourPointStar(painter, pos, starRadius, s.rotation + elapsedSec * 0.8, starColor);
+        QColor starColor = palette[s.colorIndex];
+        starColor.setAlpha(qRound(255.0 * sparkleAlpha));
+        painter.setBrush(starColor);
+        painter.translate(px, py);
+        painter.rotate(qRadiansToDegrees(s.rotation + elapsedSec * 0.8));
+        painter.scale(starRadius, starRadius);
+        painter.drawPath(unitStar);
     }
+    painter.setTransform(baseTx);
     painter.restore();
 }
 
@@ -449,10 +506,16 @@ void CalendarGridWidget::paintDaysGrid(QPainter& painter) const {
     const int offset = firstWeekdayOffset();
     const QDate today = QDate::currentDate();
     const bool viewingCurrentMonth = (m_year == today.year() && m_month == today.month());
+    const int todayDay = viewingCurrentMonth ? today.day() : -1;
+    const int selectedDay = (m_selectedDate.isValid()
+                             && m_selectedDate.year() == m_year
+                             && m_selectedDate.month() == m_month)
+        ? m_selectedDate.day()
+        : -1;
 
     QRectF todayPillRect;
     if (viewingCurrentMonth) {
-        todayPillRect = pillRectForDay(today.day());
+        todayPillRect = pillRectForDay(todayDay);
         paintGlitterGlow(painter, todayPillRect);
     }
 
@@ -466,8 +529,8 @@ void CalendarGridWidget::paintDaysGrid(QPainter& painter) const {
     for (int day = 1; day <= daysInMonth; ++day) {
         const int col = (offset + (day - 1)) % kColumnCount;
         const bool isSunday = (col == 0);
-        const bool isToday = viewingCurrentMonth && (day == today.day());
-        const bool isSelected = (m_selectedDate == QDate(m_year, m_month, day));
+        const bool isToday = (day == todayDay);
+        const bool isSelected = (day == selectedDay);
         const bool isHovered = (day == m_hoveredDay);
 
         const QRectF pill = pillRectForDay(day);
@@ -509,7 +572,7 @@ void CalendarGridWidget::paintDaysGrid(QPainter& painter) const {
         }
 
         painter.setPen(textColor);
-        painter.drawText(pill, Qt::AlignCenter, QString::number(day));
+        painter.drawText(pill, Qt::AlignCenter, dayLabel(day));
     }
 
     if (viewingCurrentMonth) {
@@ -518,10 +581,17 @@ void CalendarGridWidget::paintDaysGrid(QPainter& painter) const {
 }
 
 void CalendarGridWidget::paintEvent(QPaintEvent* /*event*/) {
+    const qreal dpr = qMax<qreal>(1.0, devicePixelRatioF());
+    ensureWeekdayCache(dpr);
+
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setRenderHint(QPainter::TextAntialiasing, true);
 
-    paintWeekdayHeaders(painter);
+    if (!m_weekdayCache.isNull()) {
+        painter.drawPixmap(0, 0, m_weekdayCache);
+    } else {
+        paintWeekdayHeaders(painter);
+    }
     paintDaysGrid(painter);
 }

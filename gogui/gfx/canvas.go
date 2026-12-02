@@ -3,6 +3,7 @@ package gfx
 import (
 	"image"
 	"math"
+	"sync"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/math/fixed"
@@ -175,7 +176,8 @@ func RoundedRectSDF(r Rect, rad Radii) SDF {
 		}
 		dx := math.Abs(qx) - bx + cr
 		dy := math.Abs(qy) - by + cr
-		out := math.Hypot(math.Max(dx, 0), math.Max(dy, 0))
+		mx, my := math.Max(dx, 0), math.Max(dy, 0)
+		out := math.Sqrt(mx*mx + my*my)
 		in := math.Min(math.Max(dx, dy), 0)
 		return out + in - cr
 	}
@@ -184,7 +186,9 @@ func RoundedRectSDF(r Rect, rad Radii) SDF {
 // CircleSDF returns an SDF for a circle centered at (cx, cy) with radius r.
 func CircleSDF(cx, cy, radius float64) SDF {
 	return func(px, py float64) float64 {
-		return math.Hypot(px-cx, py-cy) - radius
+		dx := px - cx
+		dy := py - cy
+		return math.Sqrt(dx*dx+dy*dy) - radius
 	}
 }
 
@@ -196,12 +200,12 @@ func SegmentDist(px, py, x1, y1, x2, y2 float64) float64 {
 	wy := py - y1
 	lenSq := vx*vx + vy*vy
 	if lenSq <= 0 {
-		return math.Hypot(wx, wy)
+		return math.Sqrt(wx*wx + wy*wy)
 	}
 	t := Clamp01((wx*vx + wy*vy) / lenSq)
-	projX := x1 + t*vx
-	projY := y1 + t*vy
-	return math.Hypot(px-projX, py-projY)
+	dx := px - (x1 + t*vx)
+	dy := py - (y1 + t*vy)
+	return math.Sqrt(dx*dx + dy*dy)
 }
 
 // FillCoverage converts a signed distance d to anti-aliased pixel coverage in [0, 1].
@@ -259,7 +263,9 @@ func RadialGradient(cx, cy, radius float64, stops []Stop) PaintFunc {
 		if radius <= 0 {
 			return SampleGradient(stops, 1)
 		}
-		return SampleGradient(stops, math.Hypot(px-cx, py-cy)/radius)
+		dx := px - cx
+		dy := py - cy
+		return SampleGradient(stops, math.Sqrt(dx*dx+dy*dy)/radius)
 	}
 }
 
@@ -421,25 +427,226 @@ func (c *Canvas) StrokeSDF(bounds Rect, sdf SDF, width float64, clip SDF, paint 
 	}
 }
 
-// FillRoundedRect fills a rounded rectangle with per-corner radii.
+// FillRoundedRect fills a rounded rectangle with per-corner radii without closure SDF overhead.
 func (c *Canvas) FillRoundedRect(r Rect, rad Radii, paint PaintFunc) {
-	c.FillSDF(r, RoundedRectSDF(r, rad), nil, paint)
+	c.FillRoundedRectClipped(r, rad, nil, paint)
 }
 
-// FillRoundedRectClipped fills a rounded rectangle clipped by another SDF.
+// FillRoundedRectClipped fills a rounded rectangle clipped by an optional SDF without per-pixel RoundedRectSDF closure overhead.
 func (c *Canvas) FillRoundedRectClipped(r Rect, rad Radii, clip SDF, paint PaintFunc) {
-	c.FillSDF(r, RoundedRectSDF(r, rad), clip, paint)
+	s := c.EffectiveScale()
+	invS := 1.0 / s
+	x0, y0, x1, y1 := c.pixelBounds(r, 2.0)
+	if x0 > x1 || y0 > y1 {
+		return
+	}
+
+	cx := r.CenterX()
+	cy := r.CenterY()
+	bx := r.W * 0.5
+	by := r.H * 0.5
+	maxR := math.Min(bx, by)
+	rTL := math.Min(math.Max(rad.TL, 0), maxR)
+	rTR := math.Min(math.Max(rad.TR, 0), maxR)
+	rBR := math.Min(math.Max(rad.BR, 0), maxR)
+	rBL := math.Min(math.Max(rad.BL, 0), maxR)
+	buf := c.buf
+	stride := c.Width
+
+	for y := y0; y <= y1; y++ {
+		py := (float64(y) + 0.5) * invS
+		qy := py - cy
+		absY := math.Abs(qy)
+		rowOff := y * stride
+		for x := x0; x <= x1; x++ {
+			px := (float64(x) + 0.5) * invS
+			qx := px - cx
+			var cr float64
+			if qx >= 0 {
+				if qy >= 0 {
+					cr = rBR
+				} else {
+					cr = rTR
+				}
+			} else {
+				if qy >= 0 {
+					cr = rBL
+				} else {
+					cr = rTL
+				}
+			}
+			dx := math.Abs(qx) - bx + cr
+			dy := absY - by + cr
+			mx, my := math.Max(dx, 0), math.Max(dy, 0)
+			dist := math.Sqrt(mx*mx+my*my) + math.Min(math.Max(dx, dy), 0) - cr
+			cov := 0.5 - dist*s
+			if cov <= 0 {
+				continue
+			}
+			if cov > 1 {
+				cov = 1
+			}
+			if clip != nil {
+				cc := 0.5 - clip(px, py)*s
+				if cc <= 0 {
+					continue
+				}
+				if cc < 1 {
+					cov *= cc
+				}
+			}
+			col := paint(px, py)
+			if col.A <= 0 {
+				continue
+			}
+			sa := col.A * cov
+			if sa > 1 {
+				sa = 1
+			}
+			inv := 1.0 - sa
+			i := (rowOff + x) * 4
+			buf[i+0] = col.R*sa + buf[i+0]*inv
+			buf[i+1] = col.G*sa + buf[i+1]*inv
+			buf[i+2] = col.B*sa + buf[i+2]*inv
+			buf[i+3] = sa + buf[i+3]*inv
+		}
+	}
 }
 
-// StrokeRoundedRect strokes a rounded rectangle outline.
+// StrokeRoundedRect strokes a rounded rectangle outline without closure SDF overhead.
 func (c *Canvas) StrokeRoundedRect(r Rect, rad Radii, width float64, clip SDF, paint PaintFunc) {
-	c.StrokeSDF(r, RoundedRectSDF(r, rad), width, clip, paint)
+	if width <= 0 {
+		return
+	}
+	s := c.EffectiveScale()
+	invS := 1.0 / s
+	physW := width * s
+	hw := physW * 0.5
+	x0, y0, x1, y1 := c.pixelBounds(r, width*0.5+2.0)
+	if x0 > x1 || y0 > y1 {
+		return
+	}
+
+	cx := r.CenterX()
+	cy := r.CenterY()
+	bx := r.W * 0.5
+	by := r.H * 0.5
+	maxR := math.Min(bx, by)
+	rTL := math.Min(math.Max(rad.TL, 0), maxR)
+	rTR := math.Min(math.Max(rad.TR, 0), maxR)
+	rBR := math.Min(math.Max(rad.BR, 0), maxR)
+	rBL := math.Min(math.Max(rad.BL, 0), maxR)
+	buf := c.buf
+	stride := c.Width
+
+	for y := y0; y <= y1; y++ {
+		py := (float64(y) + 0.5) * invS
+		qy := py - cy
+		absY := math.Abs(qy)
+		rowOff := y * stride
+		for x := x0; x <= x1; x++ {
+			px := (float64(x) + 0.5) * invS
+			qx := px - cx
+			var cr float64
+			if qx >= 0 {
+				if qy >= 0 {
+					cr = rBR
+				} else {
+					cr = rTR
+				}
+			} else {
+				if qy >= 0 {
+					cr = rBL
+				} else {
+					cr = rTL
+				}
+			}
+			dx := math.Abs(qx) - bx + cr
+			dy := absY - by + cr
+			mx, my := math.Max(dx, 0), math.Max(dy, 0)
+			d := (math.Sqrt(mx*mx+my*my) + math.Min(math.Max(dx, dy), 0) - cr) * s
+			lo := math.Max(d-0.5, -hw)
+			hi := math.Min(d+0.5, hw)
+			if hi <= lo {
+				continue
+			}
+			cov := hi - lo
+			if cov > 1 {
+				cov = 1
+			}
+			if clip != nil {
+				cc := 0.5 - clip(px, py)*s
+				if cc <= 0 {
+					continue
+				}
+				if cc < 1 {
+					cov *= cc
+				}
+			}
+			col := paint(px, py)
+			if col.A <= 0 {
+				continue
+			}
+			sa := col.A * cov
+			if sa > 1 {
+				sa = 1
+			}
+			inv := 1.0 - sa
+			i := (rowOff + x) * 4
+			buf[i+0] = col.R*sa + buf[i+0]*inv
+			buf[i+1] = col.G*sa + buf[i+1]*inv
+			buf[i+2] = col.B*sa + buf[i+2]*inv
+			buf[i+3] = sa + buf[i+3]*inv
+		}
+	}
 }
 
-// FillCircle fills a circle centered at (cx, cy).
+// FillCircle fills a circle centered at (cx, cy) without closure SDF overhead.
 func (c *Canvas) FillCircle(cx, cy, radius float64, paint PaintFunc) {
+	if radius <= 0 {
+		return
+	}
+	s := c.EffectiveScale()
+	invS := 1.0 / s
 	bounds := Rect{X: cx - radius, Y: cy - radius, W: radius * 2, H: radius * 2}
-	c.FillSDF(bounds, CircleSDF(cx, cy, radius), nil, paint)
+	x0, y0, x1, y1 := c.pixelBounds(bounds, 2.0)
+	if x0 > x1 || y0 > y1 {
+		return
+	}
+	buf := c.buf
+	stride := c.Width
+	for y := y0; y <= y1; y++ {
+		py := (float64(y) + 0.5) * invS
+		dy := py - cy
+		dySq := dy * dy
+		rowOff := y * stride
+		for x := x0; x <= x1; x++ {
+			px := (float64(x) + 0.5) * invS
+			dx := px - cx
+			d := math.Sqrt(dx*dx+dySq) - radius
+			cov := 0.5 - d*s
+			if cov <= 0 {
+				continue
+			}
+			if cov > 1 {
+				cov = 1
+			}
+			col := paint(px, py)
+			if col.A <= 0 {
+				continue
+			}
+			sa := col.A * cov
+			if sa > 1 {
+				sa = 1
+			}
+			inv := 1.0 - sa
+			i := (rowOff + x) * 4
+			buf[i+0] = col.R*sa + buf[i+0]*inv
+			buf[i+1] = col.G*sa + buf[i+1]*inv
+			buf[i+2] = col.B*sa + buf[i+2]*inv
+			buf[i+3] = sa + buf[i+3]*inv
+		}
+	}
 }
 
 // StrokeCircle strokes a circle centered at (cx, cy).
@@ -510,24 +717,87 @@ func (c *Canvas) FillSparkleStar(cx, cy, outerR, innerR, angleRad float64, col C
 	w := ClampRange(innerR, 0.05, outerR*0.49)
 	cosA := math.Cos(-angleRad)
 	sinA := math.Sin(-angleRad)
-	sdf := func(px, py float64) float64 {
-		dx := px - cx
-		dy := py - cy
-		lx := dx*cosA - dy*sinA
-		ly := dx*sinA + dy*cosA
-		ax := math.Abs(lx)
-		ay := math.Abs(ly)
-		d := math.Min(
-			SegmentDist(ax, ay, outerR, 0, w, w),
-			SegmentDist(ax, ay, w, w, 0, outerR),
-		)
-		if w*ax+(outerR-w)*ay < outerR*w || (outerR-w)*ax+w*ay < outerR*w {
-			return -d
-		}
-		return d
-	}
+	s := c.EffectiveScale()
+	invS := 1.0 / s
 	bounds := Rect{X: cx - outerR, Y: cy - outerR, W: outerR * 2, H: outerR * 2}
-	c.FillSDF(bounds, sdf, nil, Solid(col))
+	x0, y0, x1, y1 := c.pixelBounds(bounds, 2.0)
+	if x0 > x1 || y0 > y1 {
+		return
+	}
+	buf := c.buf
+	stride := c.Width
+	vx1, vy1 := w-outerR, w
+	lenSq1 := vx1*vx1 + vy1*vy1
+	vx2, vy2 := -w, outerR-w
+	lenSq2 := vx2*vx2 + vy2*vy2
+
+	for y := y0; y <= y1; y++ {
+		py := (float64(y) + 0.5) * invS
+		dy := py - cy
+		rowOff := y * stride
+		for x := x0; x <= x1; x++ {
+			px := (float64(x) + 0.5) * invS
+			dx := px - cx
+			ax := math.Abs(dx*cosA - dy*sinA)
+			ay := math.Abs(dx*sinA + dy*cosA)
+
+			t1 := ((ax-outerR)*vx1 + ay*vy1) / lenSq1
+			if t1 < 0 {
+				t1 = 0
+			} else if t1 > 1 {
+				t1 = 1
+			}
+			sd1x := ax - (outerR + t1*vx1)
+			sd1y := ay - (t1 * vy1)
+			d1 := sd1x*sd1x + sd1y*sd1y
+
+			t2 := ((ax-w)*vx2 + (ay-w)*vy2) / lenSq2
+			if t2 < 0 {
+				t2 = 0
+			} else if t2 > 1 {
+				t2 = 1
+			}
+			sd2x := ax - (w + t2*vx2)
+			sd2y := ay - (w + t2*vy2)
+			d2 := sd2x*sd2x + sd2y*sd2y
+
+			dist := math.Sqrt(math.Min(d1, d2))
+			if w*ax+(outerR-w)*ay < outerR*w || (outerR-w)*ax+w*ay < outerR*w {
+				dist = -dist
+			}
+			cov := 0.5 - dist*s
+			if cov <= 0 {
+				continue
+			}
+			if cov > 1 {
+				cov = 1
+			}
+			sa := col.A * cov
+			if sa > 1 {
+				sa = 1
+			}
+			inv := 1.0 - sa
+			i := (rowOff + x) * 4
+			buf[i+0] = col.R*sa + buf[i+0]*inv
+			buf[i+1] = col.G*sa + buf[i+1]*inv
+			buf[i+2] = col.B*sa + buf[i+2]*inv
+			buf[i+3] = sa + buf[i+3]*inv
+		}
+	}
+}
+
+// NewSpriteFromCanvas converts a Canvas buffer into a reusable Sprite for fast compositing.
+func NewSpriteFromCanvas(c *Canvas) *Sprite {
+	if c == nil || c.Width <= 0 || c.Height <= 0 {
+		return nil
+	}
+	copied := make([]float64, len(c.buf))
+	copy(copied, c.buf)
+	return &Sprite{
+		Width:  c.Width,
+		Height: c.Height,
+		buf:    copied,
+	}
 }
 
 // Sprite holds a pre-scaled premultiplied RGBA image for fast repeated compositing.
@@ -622,30 +892,45 @@ func (c *Canvas) DrawSprite(dx, dy int, s *Sprite, alpha float64) {
 	if alpha <= 0 {
 		return
 	}
-	for sy := 0; sy < s.Height; sy++ {
-		py := dy + sy
-		if py < 0 || py >= c.Height {
-			continue
-		}
-		for sx := 0; sx < s.Width; sx++ {
-			px := dx + sx
-			if px < 0 || px >= c.Width {
-				continue
-			}
-			si := (sy*s.Width + sx) * 4
-			sa := s.buf[si+3] * alpha
+	sy0 := 0
+	if dy < 0 {
+		sy0 = -dy
+	}
+	sy1 := s.Height
+	if dy+sy1 > c.Height {
+		sy1 = c.Height - dy
+	}
+	sx0 := 0
+	if dx < 0 {
+		sx0 = -dx
+	}
+	sx1 := s.Width
+	if dx+sx1 > c.Width {
+		sx1 = c.Width - dx
+	}
+	if sy0 >= sy1 || sx0 >= sx1 {
+		return
+	}
+
+	sBuf := s.buf
+	cBuf := c.buf
+	sW := s.Width
+	cW := c.Width
+	for sy := sy0; sy < sy1; sy++ {
+		sRow := sy * sW
+		cRow := (dy + sy) * cW
+		for sx := sx0; sx < sx1; sx++ {
+			si := (sRow + sx) * 4
+			sa := sBuf[si+3] * alpha
 			if sa <= 0 {
 				continue
 			}
-			sr := s.buf[si+0] * alpha
-			sg := s.buf[si+1] * alpha
-			sb := s.buf[si+2] * alpha
 			inv := 1.0 - sa
-			di := (py*c.Width + px) * 4
-			c.buf[di+0] = sr + c.buf[di+0]*inv
-			c.buf[di+1] = sg + c.buf[di+1]*inv
-			c.buf[di+2] = sb + c.buf[di+2]*inv
-			c.buf[di+3] = sa + c.buf[di+3]*inv
+			di := (cRow + dx + sx) * 4
+			cBuf[di+0] = sBuf[si+0]*alpha + cBuf[di+0]*inv
+			cBuf[di+1] = sBuf[si+1]*alpha + cBuf[di+1]*inv
+			cBuf[di+2] = sBuf[si+2]*alpha + cBuf[di+2]*inv
+			cBuf[di+3] = sa + cBuf[di+3]*inv
 		}
 	}
 }
@@ -665,30 +950,200 @@ func (c *Canvas) DrawTextRight(r Rect, face font.Face, text string, col Color) {
 	c.drawTextAligned(r, face, text, col, 1.0)
 }
 
+type textMetricsKey struct {
+	face font.Face
+	text string
+}
+
+type textMetricsEntry struct {
+	minX float64
+	maxX float64
+	minY float64
+	maxY float64
+	capH float64
+}
+
+type textMaskKey struct {
+	face font.Face
+	text string
+	subX int
+	subY int
+}
+
+type cachedTextMask struct {
+	offX  int
+	offY  int
+	w     int
+	h     int
+	alpha []uint8
+}
+
+var (
+	alphaToFloatLUT [256]float64
+	textCacheMu     sync.Mutex
+	textMetricsMap  = make(map[textMetricsKey]textMetricsEntry, 64)
+	textMaskMap     = make(map[textMaskKey]*cachedTextMask, 128)
+)
+
+func init() {
+	for i := 0; i < 256; i++ {
+		alphaToFloatLUT[i] = float64(i) / 255.0
+	}
+}
+
+func getTextMetrics(face font.Face, text string) textMetricsEntry {
+	key := textMetricsKey{face: face, text: text}
+	textCacheMu.Lock()
+	if ent, ok := textMetricsMap[key]; ok {
+		textCacheMu.Unlock()
+		return ent
+	}
+	textCacheMu.Unlock()
+
+	bounds, _ := font.BoundString(face, text)
+	metrics := face.Metrics()
+	ent := textMetricsEntry{
+		minX: float64(bounds.Min.X) / 64.0,
+		maxX: float64(bounds.Max.X) / 64.0,
+		minY: float64(bounds.Min.Y) / 64.0,
+		maxY: float64(bounds.Max.Y) / 64.0,
+		capH: float64(metrics.CapHeight) / 64.0,
+	}
+
+	textCacheMu.Lock()
+	if len(textMetricsMap) >= 512 {
+		clear(textMetricsMap)
+	}
+	textMetricsMap[key] = ent
+	textCacheMu.Unlock()
+	return ent
+}
+
+func getCachedTextMask(face font.Face, text string, subX, subY int) *cachedTextMask {
+	key := textMaskKey{face: face, text: text, subX: subX, subY: subY}
+	textCacheMu.Lock()
+	if mask, ok := textMaskMap[key]; ok {
+		textCacheMu.Unlock()
+		return mask
+	}
+	textCacheMu.Unlock()
+
+	type glyphPiece struct {
+		dr     image.Rectangle
+		pixels []uint8
+	}
+
+	pieces := make([]glyphPiece, 0, len(text))
+	var union image.Rectangle
+	run := fixed.Point26_6{
+		X: fixed.Int26_6(subX),
+		Y: fixed.Int26_6(subY),
+	}
+	prevC := rune(-1)
+	for _, ru := range text {
+		if prevC >= 0 {
+			run.X += face.Kern(prevC, ru)
+		}
+		dr, mask, maskp, advance, ok := face.Glyph(run, ru)
+		if ok && mask != nil && !dr.Empty() {
+			// Copy glyph coverage immediately: opentype.Face reuses its internal mask buffer on subsequent Glyph calls.
+			gw := dr.Dx()
+			gh := dr.Dy()
+			pix := make([]uint8, gw*gh)
+			alphaMask, isAlpha := mask.(*image.Alpha)
+			for py := dr.Min.Y; py < dr.Max.Y; py++ {
+				my := maskp.Y + (py - dr.Min.Y)
+				rowOff := (py - dr.Min.Y) * gw
+				for px := dr.Min.X; px < dr.Max.X; px++ {
+					mx := maskp.X + (px - dr.Min.X)
+					var a uint8
+					if isAlpha {
+						a = alphaMask.AlphaAt(mx, my).A
+					} else {
+						_, _, _, ma := mask.At(mx, my).RGBA()
+						a = uint8(ma >> 8)
+					}
+					pix[rowOff+(px-dr.Min.X)] = a
+				}
+			}
+			pieces = append(pieces, glyphPiece{dr: dr, pixels: pix})
+			if union.Empty() {
+				union = dr
+			} else {
+				union = union.Union(dr)
+			}
+		}
+		run.X += advance
+		prevC = ru
+	}
+
+	var compiled *cachedTextMask
+	if union.Empty() {
+		compiled = &cachedTextMask{}
+	} else {
+		w := union.Dx()
+		h := union.Dy()
+		alpha := make([]uint8, w*h)
+		for _, p := range pieces {
+			gw := p.dr.Dx()
+			for py := p.dr.Min.Y; py < p.dr.Max.Y; py++ {
+				sRow := (py - p.dr.Min.Y) * gw
+				dRow := (py - union.Min.Y) * w
+				for px := p.dr.Min.X; px < p.dr.Max.X; px++ {
+					a := p.pixels[sRow+(px-p.dr.Min.X)]
+					if a == 0 {
+						continue
+					}
+					idx := dRow + (px - union.Min.X)
+					prev := alpha[idx]
+					if prev == 0 {
+						alpha[idx] = a
+					} else if prev < 255 {
+						blended := int(a) + (int(prev)*(255-int(a))+127)/255
+						if blended > 255 {
+							blended = 255
+						}
+						alpha[idx] = uint8(blended)
+					}
+				}
+			}
+		}
+		compiled = &cachedTextMask{
+			offX:  union.Min.X,
+			offY:  union.Min.Y,
+			w:     w,
+			h:     h,
+			alpha: alpha,
+		}
+	}
+
+	textCacheMu.Lock()
+	if len(textMaskMap) >= 512 {
+		clear(textMaskMap)
+	}
+	textMaskMap[key] = compiled
+	textCacheMu.Unlock()
+	return compiled
+}
+
 func (c *Canvas) drawTextAligned(r Rect, face font.Face, text string, col Color, alignX float64) {
-	if face == nil || text == "" {
+	if face == nil || text == "" || col.A <= 0 {
 		return
 	}
 	s := c.EffectiveScale()
 	physR := Rect{X: r.X * s, Y: r.Y * s, W: r.W * s, H: r.H * s}
 
-	bounds, _ := font.BoundString(face, text)
-	minX := float64(bounds.Min.X) / 64.0
-	maxX := float64(bounds.Max.X) / 64.0
-	minY := float64(bounds.Min.Y) / 64.0
-	maxY := float64(bounds.Max.Y) / 64.0
-	textW := maxX - minX
+	tm := getTextMetrics(face, text)
+	textW := tm.maxX - tm.minX
 
 	// Align horizontally by inked glyph bounds; vertically center using cap height when available
 	// so mixed-case labels with descenders (like "Today") appear optically centered.
-	dotX := physR.X + (physR.W-textW)*Clamp01(alignX) - minX
-	metrics := face.Metrics()
-	capH := float64(metrics.CapHeight) / 64.0
+	dotX := physR.X + (physR.W-textW)*Clamp01(alignX) - tm.minX
 	var dotY float64
-	if capH > 0 {
-		dotY = physR.CenterY() + capH*0.5
+	if tm.capH > 0 {
+		dotY = physR.CenterY() + tm.capH*0.5
 	} else {
-		dotY = physR.CenterY() - (minY+maxY)*0.5
+		dotY = physR.CenterY() - (tm.minY+tm.maxY)*0.5
 	}
 
 	dot := fixed.Point26_6{
@@ -696,53 +1151,77 @@ func (c *Canvas) drawTextAligned(r Rect, face font.Face, text string, col Color,
 		Y: fixed.Int26_6(math.Round(dotY * 64.0)),
 	}
 
-	prevC := rune(-1)
-	for _, ru := range text {
-		if prevC >= 0 {
-			dot.X += face.Kern(prevC, ru)
-		}
-		dr, mask, maskp, advance, ok := face.Glyph(dot, ru)
-		if ok && mask != nil {
-			c.blendGlyphMask(dr, mask, maskp, col)
-		}
-		dot.X += advance
-		prevC = ru
-	}
-}
+	baseX := dot.X.Floor()
+	baseY := dot.Y.Floor()
+	subX := int(dot.X & 63)
+	subY := int(dot.Y & 63)
 
-func (c *Canvas) blendGlyphMask(dr image.Rectangle, mask image.Image, maskp image.Point, col Color) {
-	alphaMask, isAlpha := mask.(*image.Alpha)
-	for py := dr.Min.Y; py < dr.Max.Y; py++ {
-		if py < 0 || py >= c.Height {
-			continue
-		}
-		my := maskp.Y + (py - dr.Min.Y)
-		for px := dr.Min.X; px < dr.Max.X; px++ {
-			if px < 0 || px >= c.Width {
+	mask := getCachedTextMask(face, text, subX, subY)
+	if mask.w <= 0 || mask.h <= 0 {
+		return
+	}
+
+	dstX0 := baseX + mask.offX
+	dstY0 := baseY + mask.offY
+	sy0 := 0
+	if dstY0 < 0 {
+		sy0 = -dstY0
+	}
+	sy1 := mask.h
+	if dstY0+sy1 > c.Height {
+		sy1 = c.Height - dstY0
+	}
+	sx0 := 0
+	if dstX0 < 0 {
+		sx0 = -dstX0
+	}
+	sx1 := mask.w
+	if dstX0+sx1 > c.Width {
+		sx1 = c.Width - dstX0
+	}
+	if sy0 >= sy1 || sx0 >= sx1 {
+		return
+	}
+
+	buf := c.buf
+	mAlpha := mask.alpha
+	mw := mask.w
+	cW := c.Width
+	for sy := sy0; sy < sy1; sy++ {
+		mRow := sy * mw
+		cRow := (dstY0 + sy) * cW
+		for sx := sx0; sx < sx1; sx++ {
+			a := mAlpha[mRow+sx]
+			if a == 0 {
 				continue
 			}
-			mx := maskp.X + (px - dr.Min.X)
-			var a uint8
-			if isAlpha {
-				a = alphaMask.AlphaAt(mx, my).A
-			} else {
-				_, _, _, ma := mask.At(mx, my).RGBA()
-				a = uint8(ma >> 8)
+			sa := col.A * alphaToFloatLUT[a]
+			if sa > 1 {
+				sa = 1
 			}
-			if a > 0 {
-				c.BlendPixel(px, py, col, float64(a)/255.0)
-			}
+			inv := 1.0 - sa
+			di := (cRow + dstX0 + sx) * 4
+			buf[di+0] = col.R*sa + buf[di+0]*inv
+			buf[di+1] = col.G*sa + buf[di+1]*inv
+			buf[di+2] = col.B*sa + buf[di+2]*inv
+			buf[di+3] = sa + buf[di+3]*inv
 		}
 	}
 }
 
-func quantizePremul(v float64, a uint8) uint8 {
-	q := int(math.Round(Clamp01(v) * 255.0))
-	if q < 0 {
+func quantizeChannel(v float64, maxByte uint8) uint8 {
+	if v <= 0 {
 		return 0
 	}
-	if q > int(a) {
-		return a
+	if v >= 1.0 {
+		return maxByte
+	}
+	q := int(v*255.0 + 0.5)
+	if q <= 0 {
+		return 0
+	}
+	if q >= int(maxByte) {
+		return maxByte
 	}
 	return uint8(q)
 }
@@ -750,26 +1229,37 @@ func quantizePremul(v float64, a uint8) uint8 {
 // ToPremulBGRA converts the floating-point premultiplied RGBA buffer into a premultiplied 32-bit BGRA slice (for Win32 DIB).
 func (c *Canvas) ToPremulBGRA(dst []byte) {
 	n := c.Width * c.Height
-	if len(dst) < n*4 {
+	if len(dst) < n*4 || len(c.buf) < n*4 {
 		return
 	}
-	for i := 0; i < n; i++ {
-		si := i * 4
-		a := uint8(math.Round(Clamp01(c.buf[si+3]) * 255.0))
-		if a == 0 {
-			dst[si+0] = 0
-			dst[si+1] = 0
-			dst[si+2] = 0
-			dst[si+3] = 0
+	buf := c.buf[:n*4]
+	out := dst[:n*4]
+	for si := 0; si < n*4; si += 4 {
+		af := buf[si+3]
+		if af <= 0.00196 {
+			out[si+0] = 0
+			out[si+1] = 0
+			out[si+2] = 0
+			out[si+3] = 0
 			continue
 		}
-		r := quantizePremul(c.buf[si+0], a)
-		g := quantizePremul(c.buf[si+1], a)
-		b := quantizePremul(c.buf[si+2], a)
-		dst[si+0] = b
-		dst[si+1] = g
-		dst[si+2] = r
-		dst[si+3] = a
+		var a uint8
+		if af >= 1.0 {
+			a = 255
+		} else {
+			a = uint8(af*255.0 + 0.5)
+			if a == 0 {
+				out[si+0] = 0
+				out[si+1] = 0
+				out[si+2] = 0
+				out[si+3] = 0
+				continue
+			}
+		}
+		out[si+0] = quantizeChannel(buf[si+2], a)
+		out[si+1] = quantizeChannel(buf[si+1], a)
+		out[si+2] = quantizeChannel(buf[si+0], a)
+		out[si+3] = a
 	}
 }
 
@@ -783,9 +1273,9 @@ func (c *Canvas) ToRGBA() *image.RGBA {
 		if a == 0 {
 			continue
 		}
-		img.Pix[si+0] = quantizePremul(c.buf[si+0], a)
-		img.Pix[si+1] = quantizePremul(c.buf[si+1], a)
-		img.Pix[si+2] = quantizePremul(c.buf[si+2], a)
+		img.Pix[si+0] = quantizeChannel(c.buf[si+0], a)
+		img.Pix[si+1] = quantizeChannel(c.buf[si+1], a)
+		img.Pix[si+2] = quantizeChannel(c.buf[si+2], a)
 		img.Pix[si+3] = a
 	}
 	return img
@@ -801,8 +1291,8 @@ func (c *Canvas) PixelPremulRGBA(x, y int) (r, g, b, a uint8) {
 	if a == 0 {
 		return 0, 0, 0, 0
 	}
-	return quantizePremul(c.buf[si+0], a),
-		quantizePremul(c.buf[si+1], a),
-		quantizePremul(c.buf[si+2], a),
+	return quantizeChannel(c.buf[si+0], a),
+		quantizeChannel(c.buf[si+1], a),
+		quantizeChannel(c.buf[si+2], a),
 		a
 }

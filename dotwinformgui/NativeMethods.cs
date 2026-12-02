@@ -40,6 +40,12 @@ internal static partial class NativeMethods
     internal const uint SWP_NOACTIVATE = 0x0010;
 
     internal const uint TME_LEAVE = 0x00000002;
+    internal const uint PM_NOREMOVE = 0x0000;
+
+    internal const int VK_LEFT = 0x25;
+    internal const int VK_UP = 0x26;
+    internal const int VK_RIGHT = 0x27;
+    internal const int VK_DOWN = 0x28;
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct POINT
@@ -115,6 +121,17 @@ internal static partial class NativeMethods
         public uint dwFlags;
         public IntPtr hwndTrack;
         public uint dwHoverTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MSG
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public IntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public POINT pt;
     }
 
     [LibraryImport("user32.dll", SetLastError = true)]
@@ -198,4 +215,19 @@ internal static partial class NativeMethods
 
     [LibraryImport("user32.dll", SetLastError = true)]
     internal static partial uint GetDpiForWindow(IntPtr hwnd);
+
+    [LibraryImport("user32.dll", EntryPoint = "PeekMessageW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool PeekMessage(
+        out MSG lpMsg,
+        IntPtr hWnd,
+        uint wMsgFilterMin,
+        uint wMsgFilterMax,
+        uint wRemoveMsg);
+
+    [LibraryImport("winmm.dll")]
+    internal static partial uint timeBeginPeriod(uint uPeriod);
+
+    [LibraryImport("winmm.dll")]
+    internal static partial uint timeEndPeriod(uint uPeriod);
 }

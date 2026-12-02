@@ -22,11 +22,13 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.font.FontRenderContext;
 import java.awt.font.GlyphVector;
+import java.awt.geom.AffineTransform;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -47,6 +49,17 @@ public class FramelessPopupPanel extends JPanel {
         HEADER_DRAG
     }
 
+    private static final BasicStroke STROKE_0_9 = new BasicStroke(0.9f);
+    private static final BasicStroke STROKE_1_0 = new BasicStroke(1.0f);
+    private static final BasicStroke STROKE_1_2 = new BasicStroke(1.2f);
+    private static final BasicStroke STROKE_1_3_ROUND =
+            new BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+    private static final BasicStroke STROKE_1_4 = new BasicStroke(1.4f);
+    private static final BasicStroke STROKE_1_4_ROUND =
+            new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+    private static final BasicStroke STROKE_CLOSE_ICON =
+            new BasicStroke(PopupSpec.CLOSE_ICON_STROKE, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
+
     private final transient Shape headerShape = PopupSpec.createTopRoundedRect(
             PopupSpec.HEADER_RECT.x, PopupSpec.HEADER_RECT.y,
             PopupSpec.HEADER_RECT.width, PopupSpec.HEADER_RECT.height,
@@ -66,6 +79,36 @@ public class FramelessPopupPanel extends JPanel {
     private final Ellipse2D.Double closeHitShape = PopupSpec.createCloseHitShape();
     private final RoundRectangle2D.Double pillRestShape = PopupSpec.createPillShape(0.0);
     private final RoundRectangle2D.Double pillPressedShape = PopupSpec.createPillShape(PopupSpec.PILL_PRESSED_OFFSET_Y);
+    private final RoundRectangle2D.Double pillInnerRestShape = new RoundRectangle2D.Double(
+            pillRestShape.x + 1.0, pillRestShape.y + 1.0,
+            pillRestShape.width - 2.0, pillRestShape.height - 2.0,
+            2.0 * (PopupSpec.PILL_RADIUS - 1.0), 2.0 * (PopupSpec.PILL_RADIUS - 1.0));
+    private final RoundRectangle2D.Double pillInnerPressedShape = new RoundRectangle2D.Double(
+            pillPressedShape.x + 1.0, pillPressedShape.y + 1.0,
+            pillPressedShape.width - 2.0, pillPressedShape.height - 2.0,
+            2.0 * (PopupSpec.PILL_RADIUS - 1.0), 2.0 * (PopupSpec.PILL_RADIUS - 1.0));
+    private final LinearGradientPaint pillFillNormal = new LinearGradientPaint(
+            (float) pillRestShape.x, (float) pillRestShape.y,
+            (float) pillRestShape.x, (float) pillRestShape.getMaxY(),
+            PopupSpec.PILL_GRADIENT_FRACTIONS, PopupSpec.PILL_COLORS_NORMAL);
+    private final LinearGradientPaint pillFillHover = new LinearGradientPaint(
+            (float) pillRestShape.x, (float) pillRestShape.y,
+            (float) pillRestShape.x, (float) pillRestShape.getMaxY(),
+            PopupSpec.PILL_GRADIENT_FRACTIONS, PopupSpec.PILL_COLORS_HOVER);
+    private final LinearGradientPaint pillFillPressed = new LinearGradientPaint(
+            (float) pillPressedShape.x, (float) pillPressedShape.y,
+            (float) pillPressedShape.x, (float) pillPressedShape.getMaxY(),
+            PopupSpec.PILL_GRADIENT_FRACTIONS, PopupSpec.PILL_COLORS_PRESSED);
+    private final LinearGradientPaint pillSpecNormal = new LinearGradientPaint(
+            (float) pillRestShape.x, (float) (pillRestShape.y + 1.0),
+            (float) pillRestShape.x, (float) (pillRestShape.getMaxY() - 1.0),
+            PopupSpec.PILL_SPECULAR_FRACTIONS,
+            new Color[]{PopupSpec.PILL_SPECULAR_TOP_NORMAL, PopupSpec.PILL_SPECULAR_TRANSPARENT});
+    private final LinearGradientPaint pillSpecPressed = new LinearGradientPaint(
+            (float) pillPressedShape.x, (float) (pillPressedShape.y + 1.0),
+            (float) pillPressedShape.x, (float) (pillPressedShape.getMaxY() - 1.0),
+            PopupSpec.PILL_SPECULAR_FRACTIONS,
+            new Color[]{PopupSpec.PILL_SPECULAR_TOP_PRESSED, PopupSpec.PILL_SPECULAR_TRANSPARENT});
 
     private final Font pillFont;
 
@@ -87,12 +130,32 @@ public class FramelessPopupPanel extends JPanel {
     // Window drag tracking (cursor offset from window top-left in screen coordinates)
     private Point dragOffset;
 
-    // Smooth ~140ms hover interpolation for the bottom pill button
+    // Smooth ~140ms hover interpolation + coordinated glitter animation timer
+    private boolean pillAnimActive;
     private float pillHoverProgress;
     private float pillHoverStart;
     private float pillHoverTarget;
     private long pillAnimStartNanos;
     private final Timer pillHoverTimer;
+
+    // Offscreen caches keyed by graphics scale
+    private transient BufferedImage staticBaseImage;
+    private double cachedBaseScaleX = -1.0;
+    private double cachedBaseScaleY = -1.0;
+    private boolean cachedBaseCalendarMode;
+    private transient BufferedImage pillShadowNormalImage;
+    private transient BufferedImage pillShadowPressedImage;
+    private int pillShadowOriginPxX;
+    private int pillShadowOriginPxY;
+    private int pillShadowPressedOriginPxX;
+    private int pillShadowPressedOriginPxY;
+    private double cachedPillShadowScaleX = -1.0;
+    private double cachedPillShadowScaleY = -1.0;
+    private FontRenderContext cachedPillLabelFrc;
+    private String cachedPillLabelText;
+    private GlyphVector cachedPillLabelGlyph;
+    private float cachedPillLabelOffsetX;
+    private float cachedPillLabelOffsetY;
 
     /**
      * Creates a popup panel with default {@code "Today"} pill label and empty content hook.
@@ -122,13 +185,14 @@ public class FramelessPopupPanel extends JPanel {
         this.onPillAction = onPillAction;
         this.pillFont = resolvePillFont();
         this.calendarController = new MonthlyCalendarController(this::repaint);
+        this.calendarController.setUseExternalTimer(true);
 
         setOpaque(false);
         setBackground(new Color(0, 0, 0, 0));
         setFocusable(true);
         setPreferredSize(new Dimension(PopupSpec.WINDOW_WIDTH, PopupSpec.WINDOW_HEIGHT));
 
-        this.pillHoverTimer = new Timer(PopupSpec.ANIM_FRAME_DELAY_MS, e -> stepPillHoverAnimation());
+        this.pillHoverTimer = new Timer(PopupSpec.ANIM_FRAME_DELAY_MS, e -> stepAnimations());
         this.pillHoverTimer.setCoalesce(true);
 
         installMouseListeners();
@@ -167,6 +231,7 @@ public class FramelessPopupPanel extends JPanel {
     public void activatePillAction() {
         if (calendarBodyEnabled) {
             calendarController.jumpToTodayWithGlitter();
+            syncUnifiedAnimTimer();
         }
         repaint();
         if (onPillAction != null) {
@@ -196,7 +261,7 @@ public class FramelessPopupPanel extends JPanel {
      */
     protected void paintContent(Graphics2D g2, Rectangle2D contentRect) {
         if (calendarBodyEnabled) {
-            calendarController.paintCalendarGrid(g2, contentRect);
+            calendarController.paintCalendarDays(g2, contentRect);
         } else {
             contentHook.paintContent(g2, contentRect);
         }
@@ -219,18 +284,36 @@ public class FramelessPopupPanel extends JPanel {
         try {
             applyQualityHints(g2);
 
-            paintCardShadow(g2);
-            paintBody(g2);
-            if (calendarBodyEnabled) {
-                calendarController.paintWatermark(g2, bodyShape);
+            AffineTransform tx = g2.getTransform();
+            boolean axisAligned = tx.getShearX() == 0.0
+                    && tx.getShearY() == 0.0
+                    && tx.getScaleX() > 0.0
+                    && tx.getScaleY() > 0.0;
+
+            if (axisAligned) {
+                double sx = tx.getScaleX();
+                double sy = tx.getScaleY();
+                BufferedImage base = ensureStaticBaseImage(sx, sy);
+                AffineTransform physTx = AffineTransform.getTranslateInstance(
+                        Math.round(tx.getTranslateX()),
+                        Math.round(tx.getTranslateY()));
+                g2.setTransform(physTx);
+                g2.drawImage(base, 0, 0, null);
+                g2.setTransform(tx);
+            } else {
+                paintCardShadow(g2);
+                paintBody(g2);
+                if (calendarBodyEnabled) {
+                    calendarController.paintWatermark(g2, bodyShape);
+                    calendarController.paintWeekdayHeaderAndDivider(g2, PopupSpec.CONTENT_RECT);
+                }
+                paintHeader(g2);
+                paintBindingRings(g2);
             }
+
             paintContentLayer(g2);
             if (calendarBodyEnabled) {
                 calendarController.paintGlitterOverlay(g2, bodyShape);
-            }
-            paintHeader(g2);
-            paintBindingRings(g2);
-            if (calendarBodyEnabled) {
                 calendarController.paintHeaderControls(
                         g2,
                         prevHovered,
@@ -243,6 +326,38 @@ public class FramelessPopupPanel extends JPanel {
         } finally {
             g2.dispose();
         }
+    }
+
+    private BufferedImage ensureStaticBaseImage(double scaleX, double scaleY) {
+        if (staticBaseImage != null
+                && cachedBaseScaleX == scaleX
+                && cachedBaseScaleY == scaleY
+                && cachedBaseCalendarMode == calendarBodyEnabled) {
+            return staticBaseImage;
+        }
+        int w = Math.max(1, (int) Math.round(PopupSpec.WINDOW_WIDTH * scaleX));
+        int h = Math.max(1, (int) Math.round(PopupSpec.WINDOW_HEIGHT * scaleY));
+        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE);
+        Graphics2D bg = img.createGraphics();
+        try {
+            bg.scale(scaleX, scaleY);
+            applyQualityHints(bg);
+            paintCardShadow(bg);
+            paintBody(bg);
+            if (calendarBodyEnabled) {
+                calendarController.paintWatermark(bg, bodyShape);
+                calendarController.paintWeekdayHeaderAndDivider(bg, PopupSpec.CONTENT_RECT);
+            }
+            paintHeader(bg);
+            paintBindingRings(bg);
+        } finally {
+            bg.dispose();
+        }
+        staticBaseImage = img;
+        cachedBaseScaleX = scaleX;
+        cachedBaseScaleY = scaleY;
+        cachedBaseCalendarMode = calendarBodyEnabled;
+        return img;
     }
 
     private static void applyQualityHints(Graphics2D g2) {
@@ -455,7 +570,137 @@ public class FramelessPopupPanel extends JPanel {
         boolean isPressed = isPillPhysicallyPressed();
         RoundRectangle2D.Double pillShape = isPressed ? pillPressedShape : pillRestShape;
 
-        // 1. Multi-layer drop shadow underneath pill
+        // 1. Multi-layer drop shadow underneath pill (cached per scale & pressed state)
+        AffineTransform tx = g2.getTransform();
+        boolean axisAligned = tx.getShearX() == 0.0
+                && tx.getShearY() == 0.0
+                && tx.getScaleX() > 0.0
+                && tx.getScaleY() > 0.0;
+        if (axisAligned) {
+            double sx = tx.getScaleX();
+            double sy = tx.getScaleY();
+            ensurePillShadowCaches(sx, sy);
+            BufferedImage shadowImg = isPressed ? pillShadowPressedImage : pillShadowNormalImage;
+            int px = (isPressed ? pillShadowPressedOriginPxX : pillShadowOriginPxX)
+                    + (int) Math.round(tx.getTranslateX());
+            int py = (isPressed ? pillShadowPressedOriginPxY : pillShadowOriginPxY)
+                    + (int) Math.round(tx.getTranslateY());
+            g2.setTransform(AffineTransform.getTranslateInstance(px, py));
+            g2.drawImage(shadowImg, 0, 0, null);
+            g2.setTransform(tx);
+        } else {
+            paintPillShadowDirect(g2, pillShape, isPressed);
+        }
+
+        // 2. Vertical fill gradient (interpolated smoothly during hover)
+        if (isPressed) {
+            g2.setPaint(pillFillPressed);
+        } else if (pillHoverProgress <= 0.001f) {
+            g2.setPaint(pillFillNormal);
+        } else if (pillHoverProgress >= 0.999f) {
+            g2.setPaint(pillFillHover);
+        } else {
+            Color[] fillColors = resolvePillFillColors(false);
+            g2.setPaint(new LinearGradientPaint(
+                    (float) pillShape.x, (float) pillShape.y,
+                    (float) pillShape.x, (float) pillShape.getMaxY(),
+                    PopupSpec.PILL_GRADIENT_FRACTIONS,
+                    fillColors));
+        }
+        g2.fill(pillShape);
+
+        // 3. Top inner specular rim (1px inset, 1.4px stroke)
+        g2.setPaint(isPressed ? pillSpecPressed : pillSpecNormal);
+        g2.setStroke(STROKE_1_4);
+        g2.draw(isPressed ? pillInnerPressedShape : pillInnerRestShape);
+
+        // 4. Outer border (1.0px)
+        g2.setColor(PopupSpec.PILL_OUTER_BORDER);
+        g2.setStroke(STROKE_1_0);
+        g2.draw(pillShape);
+
+        // 5. Centered label text (cached GlyphVector + offset)
+        g2.setFont(pillFont);
+        g2.setColor(PopupSpec.PILL_TEXT_COLOR);
+        FontRenderContext frc = g2.getFontRenderContext();
+        if (cachedPillLabelGlyph == null
+                || !frc.equals(cachedPillLabelFrc)
+                || !pillLabel.equals(cachedPillLabelText)) {
+            cachedPillLabelGlyph = pillFont.createGlyphVector(frc, pillLabel);
+            Rectangle2D visualBounds = cachedPillLabelGlyph.getVisualBounds();
+            cachedPillLabelOffsetX = (float) -visualBounds.getCenterX();
+            cachedPillLabelOffsetY = (float) -visualBounds.getCenterY();
+            cachedPillLabelFrc = frc;
+            cachedPillLabelText = pillLabel;
+        }
+        float textX = (float) pillShape.getCenterX() + cachedPillLabelOffsetX;
+        float textY = (float) pillShape.getCenterY() + cachedPillLabelOffsetY;
+        g2.drawGlyphVector(cachedPillLabelGlyph, textX, textY);
+    }
+
+    private void ensurePillShadowCaches(double scaleX, double scaleY) {
+        if (pillShadowNormalImage != null
+                && pillShadowPressedImage != null
+                && cachedPillShadowScaleX == scaleX
+                && cachedPillShadowScaleY == scaleY) {
+            return;
+        }
+        int[] normalOrigin = new int[2];
+        pillShadowNormalImage = bakePillShadowSprite(pillRestShape, false, scaleX, scaleY, normalOrigin);
+        pillShadowOriginPxX = normalOrigin[0];
+        pillShadowOriginPxY = normalOrigin[1];
+
+        int[] pressedOrigin = new int[2];
+        pillShadowPressedImage = bakePillShadowSprite(pillPressedShape, true, scaleX, scaleY, pressedOrigin);
+        pillShadowPressedOriginPxX = pressedOrigin[0];
+        pillShadowPressedOriginPxY = pressedOrigin[1];
+
+        cachedPillShadowScaleX = scaleX;
+        cachedPillShadowScaleY = scaleY;
+    }
+
+    private static BufferedImage bakePillShadowSprite(
+            RoundRectangle2D.Double pillShape,
+            boolean isPressed,
+            double scaleX,
+            double scaleY,
+            int[] outOriginPx) {
+        double maxSpread = isPressed
+                ? PopupSpec.PILL_SHADOW_SPREAD_PRESSED
+                : PopupSpec.PILL_SHADOW_SPREAD_NORMAL;
+        double offsetY = isPressed
+                ? PopupSpec.PILL_SHADOW_OFFSET_Y_PRESSED
+                : PopupSpec.PILL_SHADOW_OFFSET_Y_NORMAL;
+
+        double minLogX = pillShape.x - 0.75 * maxSpread - 2.0;
+        double minLogY = Math.min(pillShape.y - 2.0, pillShape.y - 0.35 * maxSpread + offsetY - 2.0);
+        double maxLogX = pillShape.getMaxX() + 0.75 * maxSpread + 2.0;
+        double maxLogY = pillShape.getMaxY() + maxSpread + offsetY + 2.0;
+
+        int px0 = (int) Math.floor(minLogX * scaleX);
+        int py0 = (int) Math.floor(minLogY * scaleY);
+        int px1 = (int) Math.ceil(maxLogX * scaleX);
+        int py1 = (int) Math.ceil(maxLogY * scaleY);
+        outOriginPx[0] = px0;
+        outOriginPx[1] = py0;
+
+        BufferedImage img = new BufferedImage(Math.max(1, px1 - px0), Math.max(1, py1 - py0), BufferedImage.TYPE_INT_ARGB_PRE);
+        Graphics2D sg = img.createGraphics();
+        try {
+            sg.translate(-px0, -py0);
+            sg.scale(scaleX, scaleY);
+            applyQualityHints(sg);
+            paintPillShadowDirect(sg, pillShape, isPressed);
+        } finally {
+            sg.dispose();
+        }
+        return img;
+    }
+
+    private static void paintPillShadowDirect(
+            Graphics2D g2,
+            RoundRectangle2D.Double pillShape,
+            boolean isPressed) {
         int shadowLayers = isPressed
                 ? PopupSpec.PILL_SHADOW_LAYERS_PRESSED
                 : PopupSpec.PILL_SHADOW_LAYERS_NORMAL;
@@ -469,6 +714,7 @@ public class FramelessPopupPanel extends JPanel {
                 ? PopupSpec.PILL_SHADOW_ALPHA_PRESSED
                 : PopupSpec.PILL_SHADOW_ALPHA_NORMAL;
 
+        RoundRectangle2D.Double shadowRect = new RoundRectangle2D.Double();
         for (int i = shadowLayers; i >= 1; i--) {
             double ratio = i / (double) shadowLayers;
             double spread = maxSpread * ratio;
@@ -484,47 +730,9 @@ public class FramelessPopupPanel extends JPanel {
             double arcDiameter = 2.0 * (PopupSpec.PILL_RADIUS + 0.5 * spread);
 
             g2.setColor(new Color(0, 0, 0, alpha));
-            g2.fill(new RoundRectangle2D.Double(sx, sy, sw, sh, arcDiameter, arcDiameter));
+            shadowRect.setRoundRect(sx, sy, sw, sh, arcDiameter, arcDiameter);
+            g2.fill(shadowRect);
         }
-
-        // 2. Vertical fill gradient (interpolated smoothly during hover)
-        Color[] fillColors = resolvePillFillColors(isPressed);
-        g2.setPaint(new LinearGradientPaint(
-                (float) pillShape.x, (float) pillShape.y,
-                (float) pillShape.x, (float) pillShape.getMaxY(),
-                PopupSpec.PILL_GRADIENT_FRACTIONS,
-                fillColors));
-        g2.fill(pillShape);
-
-        // 3. Top inner specular rim (1px inset, 1.4px stroke)
-        Color specTop = isPressed ? PopupSpec.PILL_SPECULAR_TOP_PRESSED : PopupSpec.PILL_SPECULAR_TOP_NORMAL;
-        g2.setPaint(new LinearGradientPaint(
-                (float) pillShape.x, (float) (pillShape.y + 1.0),
-                (float) pillShape.x, (float) (pillShape.getMaxY() - 1.0),
-                PopupSpec.PILL_SPECULAR_FRACTIONS,
-                new Color[]{specTop, PopupSpec.PILL_SPECULAR_TRANSPARENT}));
-        g2.setStroke(new BasicStroke(1.4f));
-        double innerArc = 2.0 * (PopupSpec.PILL_RADIUS - 1.0);
-        g2.draw(new RoundRectangle2D.Double(
-                pillShape.x + 1.0, pillShape.y + 1.0,
-                pillShape.width - 2.0, pillShape.height - 2.0,
-                innerArc, innerArc));
-
-        // 4. Outer border (1.0px)
-        g2.setColor(PopupSpec.PILL_OUTER_BORDER);
-        g2.setStroke(new BasicStroke(1.0f));
-        g2.draw(pillShape);
-
-        // 5. Centered label text
-        g2.setFont(pillFont);
-        g2.setColor(PopupSpec.PILL_TEXT_COLOR);
-        FontRenderContext frc = g2.getFontRenderContext();
-        GlyphVector gv = pillFont.createGlyphVector(frc, pillLabel);
-        Rectangle2D visualBounds = gv.getVisualBounds();
-
-        double textX = pillShape.getCenterX() - visualBounds.getCenterX();
-        double textY = pillShape.getCenterY() - visualBounds.getCenterY();
-        g2.drawGlyphVector(gv, (float) textX, (float) textY);
     }
 
     private Color[] resolvePillFillColors(boolean isPressed) {
@@ -733,29 +941,44 @@ public class FramelessPopupPanel extends JPanel {
         repaint();
     }
 
+    private void syncUnifiedAnimTimer() {
+        boolean need = pillAnimActive || (calendarBodyEnabled && calendarController.isGlitterActive());
+        if (need && !pillHoverTimer.isRunning()) {
+            pillHoverTimer.start();
+        } else if (!need && pillHoverTimer.isRunning()) {
+            pillHoverTimer.stop();
+        }
+    }
+
     private void startPillHoverAnimation(float target) {
-        if (Math.abs(pillHoverTarget - target) < 0.001f && pillHoverTimer.isRunning()) {
+        if (pillAnimActive && Math.abs(pillHoverTarget - target) < 0.001f) {
             return;
         }
         pillHoverStart = pillHoverProgress;
         pillHoverTarget = target;
         pillAnimStartNanos = System.nanoTime();
-        if (!pillHoverTimer.isRunning()) {
-            pillHoverTimer.start();
-        }
+        pillAnimActive = true;
+        syncUnifiedAnimTimer();
     }
 
-    private void stepPillHoverAnimation() {
-        double elapsedMs = (System.nanoTime() - pillAnimStartNanos) / 1_000_000.0;
-        double t = Math.min(1.0, elapsedMs / PopupSpec.PILL_HOVER_ANIM_MS);
-        // Smooth ease-out cubic interpolation
-        double eased = 1.0 - Math.pow(1.0 - t, 3.0);
-        pillHoverProgress = (float) (pillHoverStart + (pillHoverTarget - pillHoverStart) * eased);
+    private void stepAnimations() {
+        long now = System.nanoTime();
+        if (pillAnimActive) {
+            double elapsedMs = (now - pillAnimStartNanos) / 1_000_000.0;
+            double t = Math.min(1.0, elapsedMs / PopupSpec.PILL_HOVER_ANIM_MS);
+            // Smooth ease-out cubic interpolation
+            double eased = 1.0 - Math.pow(1.0 - t, 3.0);
+            pillHoverProgress = (float) (pillHoverStart + (pillHoverTarget - pillHoverStart) * eased);
 
-        if (t >= 1.0) {
-            pillHoverProgress = pillHoverTarget;
-            pillHoverTimer.stop();
+            if (t >= 1.0) {
+                pillHoverProgress = pillHoverTarget;
+                pillAnimActive = false;
+            }
         }
+        if (calendarBodyEnabled && calendarController.isGlitterActive()) {
+            calendarController.stepExternalGlitter(now);
+        }
+        syncUnifiedAnimTimer();
         repaint();
     }
 

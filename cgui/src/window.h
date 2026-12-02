@@ -13,6 +13,9 @@ typedef struct CguiWindow {
     RenderSurface surface;
     HICON iconBig;
     HICON iconSmall;
+    bool pillAnimActive;
+    bool animTimerRunning;
+    bool animPeriodActive;
 } CguiWindow;
 
 /* Creates, renders, and shows the frameless layered popup window centered in the work area. */

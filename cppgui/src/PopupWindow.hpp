@@ -3,9 +3,12 @@
 #include "Geometry.hpp"
 #include "LayeredSurface.hpp"
 
+#include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace cppgui {
 
@@ -56,6 +59,9 @@ protected:
     /// Invoked during WM_DESTROY before the surface is destroyed.
     virtual void OnWindowDestroy();
 
+    /// Override to render static background content once (baked into cached chrome layer).
+    virtual void PaintStaticBodyContent(Gdiplus::Graphics& graphics, Gdiplus::RectF contentRect);
+
     /// Override to render custom controls inside the crimson header (36, 46, 420, 78).
     virtual void PaintHeaderContent(Gdiplus::Graphics& graphics, Gdiplus::RectF headerRect);
 
@@ -77,8 +83,20 @@ protected:
     /// Optional hook invoked when the bottom pill button is clicked.
     virtual void OnPillClick();
 
-    /// Optional hook for subclass-owned timers; return true if handled.
-    virtual bool OnTimerTick(UINT_PTR timerId);
+    /// Override to report whether subclass needs the shared 16ms animation timer.
+    virtual bool OnAnimationActive() const;
+
+    /// Invoked each tick of the shared 16ms animation timer while active; return true if repaint needed.
+    virtual bool OnAnimationTick(ULONGLONG nowTick);
+
+    /// Recomputes whether the shared animation timer + high-res timer period are active.
+    void SyncAnimationTimer();
+
+    /// Invalidates cached static layer so it will re-bake on the next frame.
+    void InvalidateStaticLayer();
+
+    /// Returns true if another arrow navigation WM_KEYDOWN is already queued for this window.
+    bool HasQueuedNavKey() const;
 
     /// Optional hook for key presses; return true if handled.
     virtual bool OnKeyDown(WPARAM virtualKey, LPARAM lParam);
@@ -107,9 +125,13 @@ private:
     void UpdatePillAnimation(bool targetHovered);
     void RenderAndPresent(const POINT* dstPos = nullptr);
 
+    void EnsureCachedResources();
+    void DestroyCachedResources();
+    void EnsureStaticLayer();
+
     void PaintCardShadow(Gdiplus::Graphics& g) const;
-    void PaintBody(Gdiplus::Graphics& g);
-    void PaintHeader(Gdiplus::Graphics& g);
+    void PaintBodyStatic(Gdiplus::Graphics& g);
+    void PaintHeaderStatic(Gdiplus::Graphics& g) const;
     void PaintRings(Gdiplus::Graphics& g) const;
     void PaintCloseButton(Gdiplus::Graphics& g) const;
     void PaintPillButton(Gdiplus::Graphics& g) const;
@@ -119,6 +141,24 @@ private:
     HWND hwnd_ = nullptr;
     LayeredSurface surface_;
 
+    // Cached static background (card shadow + dark body + red header chrome + rings + static body content).
+    std::vector<std::uint8_t> staticLayerBits_;
+    bool staticLayerValid_ = false;
+
+    // Pre-baked pill shadow sprites and cached GDI+ resources for PopupWindow chrome.
+    std::unique_ptr<Gdiplus::Bitmap> pillShadowNormal_;
+    std::unique_ptr<Gdiplus::Bitmap> pillShadowPressed_;
+    std::unique_ptr<Gdiplus::FontFamily> pillSemiboldFamily_;
+    std::unique_ptr<Gdiplus::FontFamily> pillFallbackFamily_;
+    std::unique_ptr<Gdiplus::Font> pillFont_;
+    std::unique_ptr<Gdiplus::StringFormat> pillStringFormat_;
+    std::unique_ptr<Gdiplus::SolidBrush> pillTextBrush_;
+    std::unique_ptr<Gdiplus::GraphicsPath> bodyClipPath_;
+    std::unique_ptr<Gdiplus::GraphicsPath> headerClipPath_;
+    mutable std::unique_ptr<Gdiplus::GraphicsPath> reusablePath_;
+    mutable std::unique_ptr<Gdiplus::SolidBrush> reusableBrush_;
+    mutable std::unique_ptr<Gdiplus::Pen> reusablePen_;
+
     HitZone hoveredZone_ = HitZone::None;
     HitZone pressedZone_ = HitZone::None;
     int hoveredItemId_ = -1;
@@ -126,18 +166,22 @@ private:
     bool isPressedInside_ = false;
     bool isDragging_ = false;
     bool isTrackingMouse_ = false;
+    bool suppressImmediatePresent_ = false;
+    bool dirty_ = false;
 
     POINT dragCursorStart_{};
     POINT dragWindowStart_{};
 
-    // Smooth ~140ms hover interpolation for the yellow pill button.
-    static constexpr UINT_PTR kHoverTimerId = 1;
+    // Coalesced ~16ms animation timer for pill hover transition and subclass animations.
+    static constexpr UINT_PTR kAnimTimerId = 1;
     static constexpr double kHoverAnimDurationMs = 140.0;
     float pillHoverProgress_ = 0.0f;
     float pillHoverStart_ = 0.0f;
     float pillHoverTarget_ = 0.0f;
     ULONGLONG pillAnimStartTick_ = 0;
     bool pillAnimActive_ = false;
+    bool animTimerRunning_ = false;
+    bool animPeriodActive_ = false;
 };
 
 } // namespace cppgui

@@ -297,6 +297,7 @@ GpStatus WINGDIPAPI GdipResetClip(GpGraphics *graphics);
 /* Path */
 GpStatus WINGDIPAPI GdipCreatePath(GpFillMode brushMode, GpPath **path);
 GpStatus WINGDIPAPI GdipDeletePath(GpPath *path);
+GpStatus WINGDIPAPI GdipResetPath(GpPath *path);
 GpStatus WINGDIPAPI GdipStartPathFigure(GpPath *path);
 GpStatus WINGDIPAPI GdipClosePathFigure(GpPath *path);
 GpStatus WINGDIPAPI GdipAddPathLine(GpPath *path, REAL x1, REAL y1, REAL x2, REAL y2);
@@ -307,6 +308,7 @@ GpStatus WINGDIPAPI GdipAddPathEllipse(GpPath *path, REAL x, REAL y, REAL width,
 /* Brushes */
 GpStatus WINGDIPAPI GdipDeleteBrush(GpBrush *brush);
 GpStatus WINGDIPAPI GdipCreateSolidFill(ARGB color, GpSolidFill **brush);
+GpStatus WINGDIPAPI GdipSetSolidFillColor(GpSolidFill *brush, ARGB color);
 GpStatus WINGDIPAPI GdipCreateLineBrush(
     GDIPCONST GpPointF *point1, GDIPCONST GpPointF *point2,
     ARGB color1, ARGB color2, GpWrapMode wrapMode, GpLineGradient **lineGradient);
@@ -323,6 +325,8 @@ GpStatus WINGDIPAPI GdipSetPathGradientPresetBlend(
 GpStatus WINGDIPAPI GdipCreatePen1(ARGB color, REAL width, GpUnit unit, GpPen **pen);
 GpStatus WINGDIPAPI GdipCreatePen2(GpBrush *brush, REAL width, GpUnit unit, GpPen **pen);
 GpStatus WINGDIPAPI GdipDeletePen(GpPen *pen);
+GpStatus WINGDIPAPI GdipSetPenColor(GpPen *pen, ARGB color);
+GpStatus WINGDIPAPI GdipSetPenWidth(GpPen *pen, REAL width);
 GpStatus WINGDIPAPI GdipSetPenStartCap(GpPen *pen, GpLineCap startCap);
 GpStatus WINGDIPAPI GdipSetPenEndCap(GpPen *pen, GpLineCap endCap);
 GpStatus WINGDIPAPI GdipSetPenLineJoin(GpPen *pen, GpLineJoin lineJoin);
@@ -333,6 +337,8 @@ GpStatus WINGDIPAPI GdipDrawEllipse(GpGraphics *graphics, GpPen *pen, REAL x, RE
 GpStatus WINGDIPAPI GdipDrawPath(GpGraphics *graphics, GpPen *pen, GpPath *path);
 GpStatus WINGDIPAPI GdipFillEllipse(GpGraphics *graphics, GpBrush *brush, REAL x, REAL y, REAL width, REAL height);
 GpStatus WINGDIPAPI GdipFillPath(GpGraphics *graphics, GpBrush *brush, GpPath *path);
+GpStatus WINGDIPAPI GdipDrawImageRect(
+    GpGraphics *graphics, GpImage *image, REAL x, REAL y, REAL width, REAL height);
 GpStatus WINGDIPAPI GdipDrawImageRectRect(
     GpGraphics *graphics, GpImage *image,
     REAL dstx, REAL dsty, REAL dstwidth, REAL dstheight,

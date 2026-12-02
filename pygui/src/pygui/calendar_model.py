@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import calendar
 import datetime
+from functools import lru_cache
 import math
 import random
 from dataclasses import dataclass
 
 from .config import hex_argb
+
+DAY_LABELS: tuple[str, ...] = ("", *(str(d) for d in range(1, 32)))
 
 MONTH_NAMES: tuple[str, ...] = (
     "JANUARY",
@@ -98,8 +101,9 @@ def first_sunday_col_and_days(year: int, month: int) -> tuple[int, int]:
     return first_col, days_in_month
 
 
-def build_month_grid(year: int, month: int) -> list[CalendarCell]:
-    """Return 42 CalendarCell entries (6 rows x 7 cols) aligned under SUN..SAT."""
+@lru_cache(maxsize=64)
+def cached_month_grid(year: int, month: int) -> tuple[CalendarCell, ...]:
+    """Cached tuple of 42 CalendarCell entries (6 rows x 7 cols) aligned under SUN..SAT."""
     first_col, days_in_month = first_sunday_col_and_days(year, month)
     cells: list[CalendarCell] = []
     for idx in range(42):
@@ -107,7 +111,12 @@ def build_month_grid(year: int, month: int) -> list[CalendarCell]:
         day_num = idx - first_col + 1
         day = day_num if 1 <= day_num <= days_in_month else None
         cells.append(CalendarCell(row=row, col=col, day=day))
-    return cells
+    return tuple(cells)
+
+
+def build_month_grid(year: int, month: int) -> list[CalendarCell]:
+    """Return 42 CalendarCell entries (6 rows x 7 cols) aligned under SUN..SAT."""
+    return list(cached_month_grid(year, month))
 
 
 def find_day_cell(year: int, month: int, day: int) -> tuple[int, int] | None:

@@ -2,11 +2,11 @@
 #include "calendar.h"
 #include "resource.h"
 
+#include <mmsystem.h>
 #include <wchar.h>
 
 #define CGUI_CLASS_NAME     L"CguiLayeredPopupClass"
-#define TIMER_PILL_HOVER    1
-#define TIMER_GLITTER       2
+#define TIMER_ANIM          1
 #define PILL_HOVER_ANIM_MS  140.0f
 #define TIMER_INTERVAL_MS   16
 
@@ -18,19 +18,40 @@ static int signExtendHiword(LPARAM lp) {
     return (int)(short)(HIWORD((DWORD_PTR)lp));
 }
 
+static void syncAnimTimer(CguiWindow *win) {
+    if (!win) return;
+    bool needAnim = (win->state.hwnd != NULL) && (win->pillAnimActive || win->state.glitterActive);
+    if (needAnim && !win->animTimerRunning) {
+        if (!win->animPeriodActive) {
+            timeBeginPeriod(1);
+            win->animPeriodActive = true;
+        }
+        SetTimer(win->state.hwnd, TIMER_ANIM, TIMER_INTERVAL_MS, NULL);
+        win->animTimerRunning = true;
+    } else if (!needAnim) {
+        if (win->animTimerRunning && win->state.hwnd) {
+            KillTimer(win->state.hwnd, TIMER_ANIM);
+        }
+        win->animTimerRunning = false;
+        if (win->animPeriodActive) {
+            timeEndPeriod(1);
+            win->animPeriodActive = false;
+        }
+    }
+}
+
 static void startPillHoverAnimation(CguiWindow *win) {
     if (!win || !win->state.hwnd) return;
     win->state.lastAnimTickMs = GetTickCount64();
-    SetTimer(win->state.hwnd, TIMER_PILL_HOVER, TIMER_INTERVAL_MS, NULL);
+    win->pillAnimActive = true;
+    syncAnimTimer(win);
 }
 
 static void stopGlitterAnimation(CguiWindow *win) {
     if (!win) return;
     win->state.glitterActive = false;
     win->state.glitterElapsedMs = 0.0f;
-    if (win->state.hwnd) {
-        KillTimer(win->state.hwnd, TIMER_GLITTER);
-    }
+    syncAnimTimer(win);
 }
 
 static void triggerGlitterBurst(CguiWindow *win) {
@@ -40,7 +61,7 @@ static void triggerGlitterBurst(CguiWindow *win) {
     s->glitterStartTickMs = GetTickCount64();
     s->glitterElapsedMs = 0.0f;
     s->glitterSeed += 1u;
-    SetTimer(s->hwnd, TIMER_GLITTER, TIMER_INTERVAL_MS, NULL);
+    syncAnimTimer(win);
 }
 
 static void activateTodayAction(CguiWindow *win) {
@@ -53,18 +74,31 @@ static void activateTodayAction(CguiWindow *win) {
     }
 }
 
-static void navigateViewMonth(CguiWindow *win, int delta) {
+static bool hasQueuedNavKey(HWND hwnd) {
+    MSG nextMsg;
+    if (!hwnd || !PeekMessageW(&nextMsg, hwnd, WM_KEYDOWN, WM_KEYDOWN, PM_NOREMOVE)) {
+        return false;
+    }
+    return nextMsg.wParam == VK_LEFT || nextMsg.wParam == VK_RIGHT ||
+           nextMsg.wParam == VK_UP || nextMsg.wParam == VK_DOWN;
+}
+
+static void navigateViewMonth(CguiWindow *win, int delta, bool coalesce) {
     if (!win) return;
     stopGlitterAnimation(win);
     CguiCalendar_StepMonth(&win->state, delta);
-    RenderPopupFrame(&win->surface, &win->state);
+    if (!coalesce || !hasQueuedNavKey(win->state.hwnd)) {
+        RenderPopupFrame(&win->surface, &win->state);
+    }
 }
 
-static void navigateViewYear(CguiWindow *win, int delta) {
+static void navigateViewYear(CguiWindow *win, int delta, bool coalesce) {
     if (!win) return;
     stopGlitterAnimation(win);
     CguiCalendar_StepYear(&win->state, delta);
-    RenderPopupFrame(&win->surface, &win->state);
+    if (!coalesce || !hasQueuedNavKey(win->state.hwnd)) {
+        RenderPopupFrame(&win->surface, &win->state);
+    }
 }
 
 static bool updateHoverAtPoint(CguiWindow *win, int px, int py) {
@@ -108,47 +142,48 @@ static bool updateHoverAtPoint(CguiWindow *win, int px, int py) {
     return changed;
 }
 
-static void onGlitterTimer(CguiWindow *win) {
-    CguiState *s = &win->state;
-    if (!s->glitterActive) {
-        KillTimer(s->hwnd, TIMER_GLITTER);
-        return;
-    }
-
-    ULONGLONG now = GetTickCount64();
-    ULONGLONG elapsed = (now >= s->glitterStartTickMs) ? (now - s->glitterStartTickMs) : 0;
-    s->glitterElapsedMs = (float)elapsed;
-
-    if (s->glitterElapsedMs >= CGUI_GLITTER_DURATION_MS) {
-        stopGlitterAnimation(win);
-    }
-
-    RenderPopupFrame(&win->surface, s);
-}
-
-static void onHoverTimer(CguiWindow *win) {
+static void onAnimTimer(CguiWindow *win) {
     CguiState *s = &win->state;
     ULONGLONG now = GetTickCount64();
-    ULONGLONG elapsed = (now >= s->lastAnimTickMs) ? (now - s->lastAnimTickMs) : 0;
-    s->lastAnimTickMs = now;
+    bool rendered = false;
 
-    float target = s->pillHovered ? 1.0f : 0.0f;
-    float delta = (float)elapsed / PILL_HOVER_ANIM_MS;
-    if (delta < 0.01f) delta = 0.01f;
+    if (win->pillAnimActive) {
+        ULONGLONG elapsed = (now >= s->lastAnimTickMs) ? (now - s->lastAnimTickMs) : 0;
+        s->lastAnimTickMs = now;
 
-    if (s->pillHoverAnim < target) {
-        s->pillHoverAnim += delta;
-        if (s->pillHoverAnim >= target) s->pillHoverAnim = target;
-    } else if (s->pillHoverAnim > target) {
-        s->pillHoverAnim -= delta;
-        if (s->pillHoverAnim <= target) s->pillHoverAnim = target;
+        float target = s->pillHovered ? 1.0f : 0.0f;
+        float delta = (float)elapsed / PILL_HOVER_ANIM_MS;
+        if (delta < 0.01f) delta = 0.01f;
+
+        if (s->pillHoverAnim < target) {
+            s->pillHoverAnim += delta;
+            if (s->pillHoverAnim >= target) s->pillHoverAnim = target;
+        } else if (s->pillHoverAnim > target) {
+            s->pillHoverAnim -= delta;
+            if (s->pillHoverAnim <= target) s->pillHoverAnim = target;
+        }
+
+        if (s->pillHoverAnim == target) {
+            win->pillAnimActive = false;
+        }
+        rendered = true;
     }
 
-    if (s->pillHoverAnim == target) {
-        KillTimer(s->hwnd, TIMER_PILL_HOVER);
+    if (s->glitterActive) {
+        ULONGLONG elapsed = (now >= s->glitterStartTickMs) ? (now - s->glitterStartTickMs) : 0;
+        s->glitterElapsedMs = (float)elapsed;
+        if (s->glitterElapsedMs >= CGUI_GLITTER_DURATION_MS) {
+            s->glitterActive = false;
+            s->glitterElapsedMs = 0.0f;
+        }
+        rendered = true;
     }
 
-    RenderPopupFrame(&win->surface, s);
+    syncAnimTimer(win);
+
+    if (rendered) {
+        RenderPopupFrame(&win->surface, s);
+    }
 }
 
 static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -237,7 +272,10 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
         int px = signExtendLoword(lParam);
         int py = signExtendHiword(lParam);
         if (updateHoverAtPoint(win, px, py)) {
-            RenderPopupFrame(&win->surface, s);
+            MSG nextMove;
+            if (!PeekMessageW(&nextMove, hwnd, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_NOREMOVE)) {
+                RenderPopupFrame(&win->surface, s);
+            }
         }
         return 0;
     }
@@ -434,12 +472,8 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
 
     case WM_TIMER: {
         if (!win) break;
-        if (wParam == TIMER_PILL_HOVER) {
-            onHoverTimer(win);
-            return 0;
-        }
-        if (wParam == TIMER_GLITTER) {
-            onGlitterTimer(win);
+        if (wParam == TIMER_ANIM) {
+            onAnimTimer(win);
             return 0;
         }
         break;
@@ -460,16 +494,16 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             }
             return 0;
         case VK_LEFT:
-            navigateViewMonth(win, -1);
+            navigateViewMonth(win, -1, true);
             return 0;
         case VK_RIGHT:
-            navigateViewMonth(win, 1);
+            navigateViewMonth(win, 1, true);
             return 0;
         case VK_UP:
-            navigateViewYear(win, 1);
+            navigateViewYear(win, 1, true);
             return 0;
         case VK_DOWN:
-            navigateViewYear(win, -1);
+            navigateViewYear(win, -1, true);
             return 0;
         default:
             break;
@@ -478,9 +512,15 @@ static LRESULT CALLBACK CguiWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     }
 
     case WM_DESTROY: {
-        KillTimer(hwnd, TIMER_PILL_HOVER);
-        KillTimer(hwnd, TIMER_GLITTER);
+        KillTimer(hwnd, TIMER_ANIM);
         if (win) {
+            win->pillAnimActive = false;
+            win->state.glitterActive = false;
+            win->animTimerRunning = false;
+            if (win->animPeriodActive) {
+                timeEndPeriod(1);
+                win->animPeriodActive = false;
+            }
             if (win->state.logoBitmap) {
                 GdipDisposeImage((GpImage *)win->state.logoBitmap);
                 win->state.logoBitmap = NULL;

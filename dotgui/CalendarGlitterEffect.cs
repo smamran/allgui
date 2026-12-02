@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 
 namespace DotGui
 {
@@ -9,8 +10,10 @@ namespace DotGui
     /// Renders a smooth ~1.8s golden glitter burst (pulsing amber glow, diagonal shimmer sweep,
     /// and twinkling 4-point star sparkles) centered on today's calendar cell.
     /// </summary>
-    internal sealed class CalendarGlitterEffect
+    internal sealed class CalendarGlitterEffect : IDisposable
     {
+        private const int GlowSpriteSize = 128;
+
         private struct SparkleParticle
         {
             public float BaseOffsetX;
@@ -28,12 +31,35 @@ namespace DotGui
 
         private readonly Stopwatch _stopwatch = new Stopwatch();
         private readonly SparkleParticle[] _particles;
+        private readonly PointF[] _starPts = new PointF[8];
+        private readonly PointF[] _glowDestPts = new PointF[3];
+        private readonly RectangleF _glowSrcRect = new RectangleF(0f, 0f, GlowSpriteSize, GlowSpriteSize);
+        private readonly ColorMatrix _glowColorMatrix = new ColorMatrix
+        {
+            Matrix00 = 1f,
+            Matrix11 = 1f,
+            Matrix22 = 1f,
+            Matrix33 = 1f,
+            Matrix44 = 1f
+        };
+
+        private Bitmap _glowSprite;
+        private ImageAttributes _glowAttrs;
+        private GraphicsPath _reusablePath;
+        private SolidBrush _reusableBrush;
+        private Pen _reusablePen;
         private RectangleF _targetPillRect;
         private bool _isActive;
+        private bool _disposed;
 
         public CalendarGlitterEffect()
         {
             _particles = CreateParticles();
+            _glowSprite = CreateGlowSprite();
+            _glowAttrs = new ImageAttributes();
+            _reusablePath = new GraphicsPath();
+            _reusableBrush = new SolidBrush(Color.White);
+            _reusablePen = new Pen(Color.White, 2.0f);
         }
 
         public bool IsActive => _isActive;
@@ -89,31 +115,23 @@ namespace DotGui
             float cx = _targetPillRect.Left + _targetPillRect.Width * 0.5f;
             float cy = _targetPillRect.Top + _targetPillRect.Height * 0.5f;
 
-            // 1. Soft pulsing amber radial glow
+            // 1. Soft pulsing amber radial glow via pre-baked sprite
             float pulse = 0.78f + 0.22f * (float)Math.Sin(elapsedMs * 0.014);
             float glowRadius = 38f + 4f * (float)Math.Sin(elapsedMs * 0.009);
-            var glowRect = new RectangleF(cx - glowRadius, cy - glowRadius, glowRadius * 2f, glowRadius * 2f);
-
-            using (var glowPath = new GraphicsPath())
+            float alphaScale = Clamp01((masterAlpha * pulse * 115f) / 255f);
+            if (alphaScale > 0.005f && _glowSprite != null)
             {
-                glowPath.AddEllipse(glowRect);
-                using (var glowBrush = new PathGradientBrush(glowPath))
-                {
-                    glowBrush.CenterPoint = new PointF(cx, cy);
-                    int centerAlpha = ClampByte(masterAlpha * pulse * 115f);
-                    int midAlpha = ClampByte(masterAlpha * pulse * 64f);
-                    glowBrush.InterpolationColors = new ColorBlend
-                    {
-                        Positions = new[] { 0.00f, 0.55f, 1.00f },
-                        Colors = new[]
-                        {
-                            Color.FromArgb(0, CalendarPopupTheme.GlitterAmberColor),
-                            Color.FromArgb(midAlpha, CalendarPopupTheme.GlitterBrightGoldColor),
-                            Color.FromArgb(centerAlpha, CalendarPopupTheme.GlitterCreamColor)
-                        }
-                    };
-                    g.FillPath(glowBrush, glowPath);
-                }
+                _glowColorMatrix.Matrix33 = alphaScale;
+                _glowAttrs.SetColorMatrix(_glowColorMatrix, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
+
+                float left = cx - glowRadius;
+                float top = cy - glowRadius;
+                float right = cx + glowRadius;
+                float bottom = cy + glowRadius;
+                _glowDestPts[0] = new PointF(left, top);
+                _glowDestPts[1] = new PointF(right, top);
+                _glowDestPts[2] = new PointF(left, bottom);
+                g.DrawImage(_glowSprite, _glowDestPts, _glowSrcRect, GraphicsUnit.Pixel, _glowAttrs);
             }
 
             // 2. Subtle golden shimmer sweep across today's pill
@@ -124,43 +142,42 @@ namespace DotGui
                 float bandCenter = -0.35f + 1.70f * sweepNorm;
 
                 GraphicsState saved = g.Save();
-                using (GraphicsPath pillPath = CalendarPopupTheme.CreateRoundedRectPath(
+                CalendarPopupTheme.ResetRoundedRectPath(
+                    _reusablePath,
                     _targetPillRect,
-                    CalendarPopupTheme.DayCellPillRadius))
+                    CalendarPopupTheme.DayCellPillRadius);
+                g.SetClip(_reusablePath);
+
+                float diagLen = _targetPillRect.Width * 1.45f;
+                var p0 = new PointF(_targetPillRect.Left - 8f, _targetPillRect.Top - 8f);
+                var p1 = new PointF(_targetPillRect.Left - 8f + diagLen, _targetPillRect.Top - 8f + diagLen);
+
+                float pLow = Math.Max(0.02f, Math.Min(0.96f, bandCenter - 0.22f));
+                float pMid = Math.Max(pLow + 0.01f, Math.Min(0.98f, bandCenter));
+                float pHigh = Math.Max(pMid + 0.01f, Math.Min(0.99f, bandCenter + 0.22f));
+
+                int shimmerAlpha = ClampByte(sweepFade * masterAlpha * 95f);
+                using (var shimmerBrush = new LinearGradientBrush(
+                    p0,
+                    p1,
+                    Color.FromArgb(0, CalendarPopupTheme.GlitterCreamColor),
+                    Color.FromArgb(0, CalendarPopupTheme.GlitterCreamColor)))
                 {
-                    g.SetClip(pillPath);
-
-                    float diagLen = _targetPillRect.Width * 1.45f;
-                    var p0 = new PointF(_targetPillRect.Left - 8f, _targetPillRect.Top - 8f);
-                    var p1 = new PointF(_targetPillRect.Left - 8f + diagLen, _targetPillRect.Top - 8f + diagLen);
-
-                    float pLow = Math.Max(0.02f, Math.Min(0.96f, bandCenter - 0.22f));
-                    float pMid = Math.Max(pLow + 0.01f, Math.Min(0.98f, bandCenter));
-                    float pHigh = Math.Max(pMid + 0.01f, Math.Min(0.99f, bandCenter + 0.22f));
-
-                    int shimmerAlpha = ClampByte(sweepFade * masterAlpha * 95f);
-                    using (var shimmerBrush = new LinearGradientBrush(
-                        p0,
-                        p1,
-                        Color.FromArgb(0, CalendarPopupTheme.GlitterCreamColor),
-                        Color.FromArgb(0, CalendarPopupTheme.GlitterCreamColor)))
+                    shimmerBrush.WrapMode = WrapMode.TileFlipXY;
+                    shimmerBrush.InterpolationColors = new ColorBlend
                     {
-                        shimmerBrush.WrapMode = WrapMode.TileFlipXY;
-                        shimmerBrush.InterpolationColors = new ColorBlend
+                        Positions = new[] { 0.00f, pLow, pMid, pHigh, 1.00f },
+                        Colors = new[]
                         {
-                            Positions = new[] { 0.00f, pLow, pMid, pHigh, 1.00f },
-                            Colors = new[]
-                            {
-                                Color.FromArgb(0, CalendarPopupTheme.GlitterBrightGoldColor),
-                                Color.FromArgb(0, CalendarPopupTheme.GlitterBrightGoldColor),
-                                Color.FromArgb(shimmerAlpha, CalendarPopupTheme.GlitterCreamColor),
-                                Color.FromArgb(0, CalendarPopupTheme.GlitterBrightGoldColor),
-                                Color.FromArgb(0, CalendarPopupTheme.GlitterBrightGoldColor)
-                            }
-                        };
+                            Color.FromArgb(0, CalendarPopupTheme.GlitterBrightGoldColor),
+                            Color.FromArgb(0, CalendarPopupTheme.GlitterBrightGoldColor),
+                            Color.FromArgb(shimmerAlpha, CalendarPopupTheme.GlitterCreamColor),
+                            Color.FromArgb(0, CalendarPopupTheme.GlitterBrightGoldColor),
+                            Color.FromArgb(0, CalendarPopupTheme.GlitterBrightGoldColor)
+                        }
+                    };
 
-                        g.FillPath(shimmerBrush, pillPath);
-                    }
+                    g.FillPath(shimmerBrush, _reusablePath);
                 }
                 g.Restore(saved);
             }
@@ -169,13 +186,13 @@ namespace DotGui
             int rimAlpha = ClampByte(masterAlpha * pulse * 210f);
             if (rimAlpha > 0)
             {
-                using (GraphicsPath rimPath = CalendarPopupTheme.CreateRoundedRectPath(
+                CalendarPopupTheme.ResetRoundedRectPath(
+                    _reusablePath,
                     _targetPillRect,
-                    CalendarPopupTheme.DayCellPillRadius))
-                using (var rimPen = new Pen(Color.FromArgb(rimAlpha, CalendarPopupTheme.GlitterBrightGoldColor), 2.0f))
-                {
-                    g.DrawPath(rimPen, rimPath);
-                }
+                    CalendarPopupTheme.DayCellPillRadius);
+                _reusablePen.Color = Color.FromArgb(rimAlpha, CalendarPopupTheme.GlitterBrightGoldColor);
+                _reusablePen.Width = 2.0f;
+                g.DrawPath(_reusablePen, _reusablePath);
             }
         }
 
@@ -217,7 +234,7 @@ namespace DotGui
             }
         }
 
-        private static void DrawFourPointStar(
+        private void DrawFourPointStar(
             Graphics g,
             float cx,
             float cy,
@@ -231,31 +248,90 @@ namespace DotGui
             float cos = (float)Math.Cos(rad);
             float sin = (float)Math.Sin(rad);
 
-            var pts = new PointF[8];
             for (int i = 0; i < 8; i++)
             {
                 double theta = i * (Math.PI / 4.0);
                 float r = (i % 2 == 0) ? radius : inner;
                 float lx = (float)(Math.Cos(theta) * r);
                 float ly = (float)(Math.Sin(theta) * r);
-                pts[i] = new PointF(cx + lx * cos - ly * sin, cy + lx * sin + ly * cos);
+                _starPts[i] = new PointF(cx + lx * cos - ly * sin, cy + lx * sin + ly * cos);
             }
 
-            using (var starPath = new GraphicsPath())
-            {
-                starPath.AddPolygon(pts);
-                using (var starBrush = new SolidBrush(Color.FromArgb(alpha, color)))
-                {
-                    g.FillPath(starBrush, starPath);
-                }
-            }
+            _reusablePath.Reset();
+            _reusablePath.AddPolygon(_starPts);
+            _reusableBrush.Color = Color.FromArgb(alpha, color);
+            g.FillPath(_reusableBrush, _reusablePath);
 
             // Bright cream core dot
             float coreR = Math.Max(0.8f, radius * 0.22f);
             int coreAlpha = ClampByte(alpha * 0.95f);
-            using (var coreBrush = new SolidBrush(Color.FromArgb(coreAlpha, CalendarPopupTheme.GlitterCreamColor)))
+            _reusableBrush.Color = Color.FromArgb(coreAlpha, CalendarPopupTheme.GlitterCreamColor);
+            g.FillEllipse(_reusableBrush, cx - coreR, cy - coreR, coreR * 2f, coreR * 2f);
+        }
+
+        private static Bitmap CreateGlowSprite()
+        {
+            var bmp = new Bitmap(GlowSpriteSize, GlowSpriteSize, PixelFormat.Format32bppPArgb);
+            bmp.SetResolution(96f, 96f);
+
+            using (Graphics sg = Graphics.FromImage(bmp))
+            using (var glowPath = new GraphicsPath())
             {
-                g.FillEllipse(coreBrush, cx - coreR, cy - coreR, coreR * 2f, coreR * 2f);
+                sg.SmoothingMode = SmoothingMode.AntiAlias;
+                sg.CompositingMode = CompositingMode.SourceOver;
+                sg.CompositingQuality = CompositingQuality.HighSpeed;
+                sg.Clear(Color.Transparent);
+
+                glowPath.AddEllipse(0f, 0f, GlowSpriteSize, GlowSpriteSize);
+                using (var glowBrush = new PathGradientBrush(glowPath))
+                {
+                    glowBrush.CenterPoint = new PointF(GlowSpriteSize * 0.5f, GlowSpriteSize * 0.5f);
+                    glowBrush.InterpolationColors = new ColorBlend
+                    {
+                        Positions = new[] { 0.00f, 0.55f, 1.00f },
+                        Colors = new[]
+                        {
+                            Color.FromArgb(0, CalendarPopupTheme.GlitterAmberColor),
+                            Color.FromArgb(142, CalendarPopupTheme.GlitterBrightGoldColor),
+                            Color.FromArgb(255, CalendarPopupTheme.GlitterCreamColor)
+                        }
+                    };
+                    sg.FillPath(glowBrush, glowPath);
+                }
+            }
+
+            return bmp;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+
+            if (_glowSprite != null)
+            {
+                _glowSprite.Dispose();
+                _glowSprite = null;
+            }
+            if (_glowAttrs != null)
+            {
+                _glowAttrs.Dispose();
+                _glowAttrs = null;
+            }
+            if (_reusablePath != null)
+            {
+                _reusablePath.Dispose();
+                _reusablePath = null;
+            }
+            if (_reusableBrush != null)
+            {
+                _reusableBrush.Dispose();
+                _reusableBrush = null;
+            }
+            if (_reusablePen != null)
+            {
+                _reusablePen.Dispose();
+                _reusablePen = null;
             }
         }
 

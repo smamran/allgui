@@ -187,12 +187,7 @@ function drawWatermarkLogo(
   ctx.restore();
 }
 
-function drawDarkBody(
-  ctx: CanvasRenderingContext2D,
-  state: PopupState,
-  contentHooks: ContentHooks,
-  now: number,
-): void {
+function drawDarkBodyChrome(ctx: CanvasRenderingContext2D): void {
   const { x, y, w, h } = BODY_RECT;
   const right = x + w;
   const bottom = y + h;
@@ -241,6 +236,16 @@ function drawDarkBody(
   ctx.lineWidth = 1.0;
   ctx.strokeStyle = rgba255(255, 255, 255, 20);
   ctx.stroke();
+}
+
+function drawDarkBody(
+  ctx: CanvasRenderingContext2D,
+  state: PopupState,
+  contentHooks: ContentHooks,
+  now: number,
+): void {
+  const { x, y, w, h } = BODY_RECT;
+  drawDarkBodyChrome(ctx);
 
   // Watermark & calendar content clipped to the rounded dark card body
   ctx.save();
@@ -334,9 +339,236 @@ function drawHeaderArrowButton(
   ctx.stroke();
 }
 
+interface PillShadowCache {
+  canvas: HTMLCanvasElement;
+  logicalX: number;
+  logicalY: number;
+  logicalW: number;
+  logicalH: number;
+}
+
+const popupRenderCache: {
+  dpr: number;
+  watermark: HTMLImageElement | null;
+  watermarkReady: boolean;
+  hasStaticHook: boolean;
+  staticBaseCanvas: HTMLCanvasElement | null;
+  headerTextDpr: number;
+  headerTextYear: number;
+  headerTextMonth: number;
+  headerTextCanvas: HTMLCanvasElement | null;
+  pillShadowDpr: number;
+  pillShadowNormal: PillShadowCache | null;
+  pillShadowPressed: PillShadowCache | null;
+} = {
+  dpr: 0,
+  watermark: null,
+  watermarkReady: false,
+  hasStaticHook: false,
+  staticBaseCanvas: null,
+  headerTextDpr: 0,
+  headerTextYear: -1,
+  headerTextMonth: -1,
+  headerTextCanvas: null,
+  pillShadowDpr: 0,
+  pillShadowNormal: null,
+  pillShadowPressed: null,
+};
+
+function buildPillShadowSprite(pressed: boolean, dpr: number): PillShadowCache | null {
+  if (typeof document === "undefined") return null;
+  const pillRect = getPillRect(pressed);
+  const layers = pressed ? 8 : 13;
+  const maxSpread = pressed ? 7.0 : 13.0;
+  const offsetY = pressed ? 3.0 : 7.0;
+  const baseAlpha = pressed ? 24.0 : 28.0;
+
+  const pad = 2;
+  const logicalX = Math.floor(pillRect.x - 0.75 * maxSpread - pad);
+  const logicalY = Math.floor(
+    Math.min(pillRect.y - pad, pillRect.y - 0.35 * maxSpread + offsetY - pad),
+  );
+  const logicalRight = Math.ceil(pillRect.x + pillRect.w + 0.75 * maxSpread + pad);
+  const logicalBottom = Math.ceil(
+    pillRect.y + pillRect.h + maxSpread + offsetY + pad,
+  );
+  const logicalW = logicalRight - logicalX;
+  const logicalH = logicalBottom - logicalY;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(logicalW * dpr));
+  canvas.height = Math.max(1, Math.round(logicalH * dpr));
+  const sctx = canvas.getContext("2d");
+  if (!sctx) return null;
+  sctx.setTransform(dpr, 0, 0, dpr, -logicalX * dpr, -logicalY * dpr);
+
+  for (let i = layers; i >= 1; i--) {
+    const ratio = i / layers;
+    const spread = maxSpread * ratio;
+    const alpha = Math.round(Math.pow(1.0 - ratio, 2) * baseAlpha);
+    if (alpha <= 0) continue;
+
+    const sx = pillRect.x - 0.75 * spread;
+    const sy = pillRect.y - 0.35 * spread + offsetY;
+    const sw = pillRect.w + 1.5 * spread;
+    const sh = pillRect.h + 1.35 * spread;
+    const sr = sh / 2;
+
+    roundedRectPath(sctx, sx, sy, sw, sh, sr);
+    sctx.fillStyle = rgba255(0, 0, 0, alpha);
+    sctx.fill();
+  }
+
+  return { canvas, logicalX, logicalY, logicalW, logicalH };
+}
+
+function getPillShadowSprite(
+  pressed: boolean,
+  dpr: number,
+): PillShadowCache | null {
+  if (popupRenderCache.pillShadowDpr !== dpr) {
+    popupRenderCache.pillShadowDpr = dpr;
+    popupRenderCache.pillShadowNormal = buildPillShadowSprite(false, dpr);
+    popupRenderCache.pillShadowPressed = buildPillShadowSprite(true, dpr);
+  }
+  return pressed
+    ? popupRenderCache.pillShadowPressed
+    : popupRenderCache.pillShadowNormal;
+}
+
+function getHeaderTextCanvas(
+  dpr: number,
+  viewYear: number,
+  viewMonth: number,
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  if (
+    popupRenderCache.headerTextCanvas &&
+    popupRenderCache.headerTextDpr === dpr &&
+    popupRenderCache.headerTextYear === viewYear &&
+    popupRenderCache.headerTextMonth === viewMonth
+  ) {
+    return popupRenderCache.headerTextCanvas;
+  }
+
+  const canvas =
+    popupRenderCache.headerTextCanvas ?? document.createElement("canvas");
+  const pw = Math.max(1, Math.round(HEADER_RECT.w * dpr));
+  const ph = Math.max(1, Math.round(HEADER_RECT.h * dpr));
+  if (canvas.width !== pw || canvas.height !== ph) {
+    canvas.width = pw;
+    canvas.height = ph;
+  }
+  const hctx = canvas.getContext("2d");
+  if (!hctx) return null;
+
+  hctx.setTransform(dpr, 0, 0, dpr, -HEADER_RECT.x * dpr, -HEADER_RECT.y * dpr);
+  hctx.clearRect(HEADER_RECT.x, HEADER_RECT.y, HEADER_RECT.w, HEADER_RECT.h);
+
+  const monthName = MONTH_NAMES[viewMonth] ?? "";
+  const yearLabel = String(viewYear);
+
+  hctx.save();
+  hctx.shadowColor = "rgba(0, 0, 0, 0.35)";
+  hctx.shadowBlur = 2;
+  hctx.shadowOffsetY = 1;
+
+  // Left: bold uppercase month name centered between `<` and `>`
+  hctx.font = '700 17px "Segoe UI", system-ui, -apple-system, sans-serif';
+  hctx.fillStyle = "#FFFFFF";
+  hctx.textAlign = "center";
+  hctx.textBaseline = "middle";
+  hctx.fillText(
+    monthName,
+    MONTH_LABEL_CENTER_X,
+    HEADER_NAV_CENTER_Y + 0.5,
+    MONTH_LABEL_MAX_WIDTH,
+  );
+
+  // Right: large bold 4-digit year clear of the top-right `x` close button
+  hctx.font = '700 22px "Segoe UI", system-ui, -apple-system, sans-serif';
+  hctx.fillStyle = "#FFFFFF";
+  hctx.textAlign = "right";
+  hctx.textBaseline = "middle";
+  hctx.fillText(yearLabel, YEAR_RIGHT_X, HEADER_NAV_CENTER_Y + 0.5);
+  hctx.restore();
+
+  popupRenderCache.headerTextCanvas = canvas;
+  popupRenderCache.headerTextDpr = dpr;
+  popupRenderCache.headerTextYear = viewYear;
+  popupRenderCache.headerTextMonth = viewMonth;
+  return canvas;
+}
+
+function getStaticBaseCanvas(
+  dpr: number,
+  state: PopupState,
+  contentHooks: ContentHooks,
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined" || !contentHooks.paintStaticContent) {
+    return null;
+  }
+  const watermarkReady = Boolean(
+    state.watermarkImage &&
+      state.watermarkImage.complete &&
+      state.watermarkImage.naturalWidth > 0,
+  );
+  if (
+    popupRenderCache.staticBaseCanvas &&
+    popupRenderCache.dpr === dpr &&
+    popupRenderCache.watermark === state.watermarkImage &&
+    popupRenderCache.watermarkReady === watermarkReady &&
+    popupRenderCache.hasStaticHook
+  ) {
+    return popupRenderCache.staticBaseCanvas;
+  }
+
+  const canvas =
+    popupRenderCache.staticBaseCanvas ?? document.createElement("canvas");
+  const pw = Math.max(1, Math.round(WINDOW_WIDTH * dpr));
+  const ph = Math.max(1, Math.round(WINDOW_HEIGHT * dpr));
+  if (canvas.width !== pw || canvas.height !== ph) {
+    canvas.width = pw;
+    canvas.height = ph;
+  }
+  const bctx = canvas.getContext("2d");
+  if (!bctx) return null;
+
+  bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  bctx.clearRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+
+  drawCardDropShadow(bctx);
+  drawDarkBodyChrome(bctx);
+
+  bctx.save();
+  bottomRoundedRectPath(
+    bctx,
+    BODY_RECT.x,
+    BODY_RECT.y,
+    BODY_RECT.w,
+    BODY_RECT.h,
+    CARD_RADIUS,
+  );
+  bctx.clip();
+  drawWatermarkLogo(bctx, state.watermarkImage);
+  contentHooks.paintStaticContent(bctx, CONTENT_RECT);
+  bctx.restore();
+
+  drawRedHeader(bctx);
+  drawBindingRings(bctx);
+
+  popupRenderCache.staticBaseCanvas = canvas;
+  popupRenderCache.dpr = dpr;
+  popupRenderCache.watermark = state.watermarkImage;
+  popupRenderCache.watermarkReady = watermarkReady;
+  popupRenderCache.hasStaticHook = true;
+  return canvas;
+}
+
 function drawHeaderCalendarControls(
   ctx: CanvasRenderingContext2D,
   state: PopupState,
+  dpr: number,
 ): void {
   drawHeaderArrowButton(
     ctx,
@@ -352,6 +584,22 @@ function drawHeaderCalendarControls(
     state.nextHovered,
     state.nextPressed,
   );
+
+  const cachedHeaderText = getHeaderTextCanvas(
+    dpr,
+    state.viewYear,
+    state.viewMonth,
+  );
+  if (cachedHeaderText) {
+    ctx.drawImage(
+      cachedHeaderText,
+      HEADER_RECT.x,
+      HEADER_RECT.y,
+      HEADER_RECT.w,
+      HEADER_RECT.h,
+    );
+    return;
+  }
 
   const monthName = MONTH_NAMES[state.viewMonth] ?? "";
   const yearLabel = String(state.viewYear);
@@ -553,31 +801,43 @@ function drawPillButton(
   ctx: CanvasRenderingContext2D,
   label: string,
   state: PopupState,
+  dpr: number,
 ): void {
   const pressed = state.pillPressed;
   const pillRect = getPillRect(pressed);
 
-  // Multi-layer drop shadow underneath
-  const layers = pressed ? 8 : 13;
-  const maxSpread = pressed ? 7.0 : 13.0;
-  const offsetY = pressed ? 3.0 : 7.0;
-  const baseAlpha = pressed ? 24.0 : 28.0;
+  // Multi-layer drop shadow underneath (cached per state & DPI)
+  const cachedShadow = getPillShadowSprite(pressed, dpr);
+  if (cachedShadow) {
+    ctx.drawImage(
+      cachedShadow.canvas,
+      cachedShadow.logicalX,
+      cachedShadow.logicalY,
+      cachedShadow.logicalW,
+      cachedShadow.logicalH,
+    );
+  } else {
+    const layers = pressed ? 8 : 13;
+    const maxSpread = pressed ? 7.0 : 13.0;
+    const offsetY = pressed ? 3.0 : 7.0;
+    const baseAlpha = pressed ? 24.0 : 28.0;
 
-  for (let i = layers; i >= 1; i--) {
-    const ratio = i / layers;
-    const spread = maxSpread * ratio;
-    const alpha = Math.round(Math.pow(1.0 - ratio, 2) * baseAlpha);
-    if (alpha <= 0) continue;
+    for (let i = layers; i >= 1; i--) {
+      const ratio = i / layers;
+      const spread = maxSpread * ratio;
+      const alpha = Math.round(Math.pow(1.0 - ratio, 2) * baseAlpha);
+      if (alpha <= 0) continue;
 
-    const sx = pillRect.x - 0.75 * spread;
-    const sy = pillRect.y - 0.35 * spread + offsetY;
-    const sw = pillRect.w + 1.5 * spread;
-    const sh = pillRect.h + 1.35 * spread;
-    const sr = sh / 2;
+      const sx = pillRect.x - 0.75 * spread;
+      const sy = pillRect.y - 0.35 * spread + offsetY;
+      const sw = pillRect.w + 1.5 * spread;
+      const sh = pillRect.h + 1.35 * spread;
+      const sr = sh / 2;
 
-    roundedRectPath(ctx, sx, sy, sw, sh, sr);
-    ctx.fillStyle = rgba255(0, 0, 0, alpha);
-    ctx.fill();
+      roundedRectPath(ctx, sx, sy, sw, sh, sr);
+      ctx.fillStyle = rgba255(0, 0, 0, alpha);
+      ctx.fill();
+    }
   }
 
   // Pill body vertical fill gradient
@@ -660,14 +920,36 @@ export function renderPopup(
   contentHooks: ContentHooks,
   now: number = performance.now(),
 ): void {
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+  const staticBase = getStaticBaseCanvas(dpr, state, contentHooks);
+  if (staticBase && contentHooks.paintDynamicContent) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, staticBase.width, staticBase.height);
+    ctx.drawImage(staticBase, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  drawCardDropShadow(ctx);
-  drawDarkBody(ctx, state, contentHooks, now);
-  drawRedHeader(ctx);
-  drawHeaderCalendarControls(ctx, state);
-  drawBindingRings(ctx);
+    ctx.save();
+    bottomRoundedRectPath(
+      ctx,
+      BODY_RECT.x,
+      BODY_RECT.y,
+      BODY_RECT.w,
+      BODY_RECT.h,
+      CARD_RADIUS,
+    );
+    ctx.clip();
+    contentHooks.paintDynamicContent(ctx, CONTENT_RECT, now);
+    ctx.restore();
+  } else {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+
+    drawCardDropShadow(ctx);
+    drawDarkBody(ctx, state, contentHooks, now);
+    drawRedHeader(ctx);
+    drawBindingRings(ctx);
+  }
+
+  drawHeaderCalendarControls(ctx, state, dpr);
   drawCloseButton(ctx, state.closeHovered, state.closePressed);
-  drawPillButton(ctx, pillLabel, state);
+  drawPillButton(ctx, pillLabel, state, dpr);
 }

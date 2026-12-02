@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractButton>
+#include <QPixmap>
 #include <QPoint>
 #include <QRectF>
 #include <QWidget>
@@ -65,4 +66,7 @@ private:
     int m_month = 1;
     bool m_dragging = false;
     QPoint m_dragOffset;
+    mutable QPixmap m_staticHeaderCache;
+    mutable QSize m_cachedHeaderSize;
+    mutable qreal m_cachedHeaderDpr = 0.0;
 };

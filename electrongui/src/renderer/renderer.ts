@@ -57,6 +57,151 @@ export interface RingGeometry {
   ringBottom: number;
 }
 
+const DAY_LABELS: readonly string[] = Array.from({ length: 32 }, (_, day) =>
+  day === 0 ? '' : String(day)
+);
+
+const STAR_UNIT_PATH: Path2D | null =
+  typeof Path2D !== 'undefined'
+    ? (() => {
+        const path = new Path2D();
+        const innerRadius = 0.27;
+        for (let i = 0; i < 8; i++) {
+          const angle = (i * Math.PI) / 4;
+          const r = i % 2 === 0 ? 1.0 : innerRadius;
+          const px = Math.cos(angle) * r;
+          const py = Math.sin(angle) * r;
+          if (i === 0) {
+            path.moveTo(px, py);
+          } else {
+            path.lineTo(px, py);
+          }
+        }
+        path.closePath();
+        return path;
+      })()
+    : null;
+
+interface CachedPillShadowSprite {
+  canvas: HTMLCanvasElement;
+  offsetX: number;
+  offsetY: number;
+  logicalW: number;
+  logicalH: number;
+}
+
+interface RendererCache {
+  dpr: number;
+  hasLogo: boolean;
+  staticBaseCanvas: HTMLCanvasElement | null;
+  pillShadowNormal: CachedPillShadowSprite | null;
+  pillShadowPressed: CachedPillShadowSprite | null;
+  glitterGlowCanvas: HTMLCanvasElement | null;
+  headerTextCanvas: HTMLCanvasElement | null;
+  headerTextYear: number;
+  headerTextMonth: number;
+  headerTextDpr: number;
+}
+
+const rendererCache: RendererCache = {
+  dpr: 0,
+  hasLogo: false,
+  staticBaseCanvas: null,
+  pillShadowNormal: null,
+  pillShadowPressed: null,
+  glitterGlowCanvas: null,
+  headerTextCanvas: null,
+  headerTextYear: -1,
+  headerTextMonth: -1,
+  headerTextDpr: 0,
+};
+
+function isLogoReady(logoImage: HTMLImageElement | null): logoImage is HTMLImageElement {
+  return Boolean(logoImage && logoImage.complete && logoImage.naturalWidth > 0);
+}
+
+function createCanvasLayer(logicalW: number, logicalH: number, dpr: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(logicalW * dpr));
+  canvas.height = Math.max(1, Math.round(logicalH * dpr));
+  return canvas;
+}
+
+function buildPillShadowSprite(dpr: number, pressed: boolean): CachedPillShadowSprite | null {
+  const shadowCfg = pressed ? PILL_BUTTON_SPEC.shadowPressed : PILL_BUTTON_SPEC.shadowNormal;
+  const { width, height } = PILL_BUTTON_SPEC.rect;
+  const { radius } = PILL_BUTTON_SPEC;
+  const padLeft = Math.ceil(0.75 * shadowCfg.maxSpread) + 4;
+  const padTop = Math.ceil(Math.max(0, 0.35 * shadowCfg.maxSpread - shadowCfg.offsetY)) + 4;
+  const padRight = padLeft;
+  const padBottom = Math.ceil(shadowCfg.maxSpread + Math.max(0, shadowCfg.offsetY)) + 4;
+
+  const logicalW = width + padLeft + padRight;
+  const logicalH = height + padTop + padBottom;
+  const canvas = createCanvasLayer(logicalW, logicalH, dpr);
+  if (!canvas) {
+    return null;
+  }
+  const sCtx = canvas.getContext('2d', { alpha: true });
+  if (!sCtx) {
+    return null;
+  }
+  sCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  for (let i = shadowCfg.layers; i >= 1; i--) {
+    const ratio = i / shadowCfg.layers;
+    const spread = shadowCfg.maxSpread * ratio;
+    const alpha = Math.round(Math.pow(1.0 - ratio, 2) * shadowCfg.baseAlpha);
+    if (alpha <= 0) {
+      continue;
+    }
+    const left = padLeft - 0.75 * spread;
+    const top = padTop - 0.35 * spread + shadowCfg.offsetY;
+    const right = padLeft + width + 0.75 * spread;
+    const bottom = padTop + height + spread + shadowCfg.offsetY;
+    const r = radius + 0.45 * spread;
+
+    traceRoundedRect(sCtx, left, top, right - left, bottom - top, r, r);
+    sCtx.fillStyle = rgba(0, 0, 0, alpha);
+    sCtx.fill();
+  }
+
+  return {
+    canvas,
+    offsetX: -padLeft,
+    offsetY: -padTop,
+    logicalW,
+    logicalH,
+  };
+}
+
+function buildGlitterGlowSprite(dpr: number): HTMLCanvasElement | null {
+  const logicalSize = 160;
+  const half = logicalSize / 2;
+  const canvas = createCanvasLayer(logicalSize, logicalSize, dpr);
+  if (!canvas) {
+    return null;
+  }
+  const gCtx = canvas.getContext('2d', { alpha: true });
+  if (!gCtx) {
+    return null;
+  }
+  gCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const grad = gCtx.createRadialGradient(half, half, 4.8, half, half, 72);
+  grad.addColorStop(0.0, rgba(255, 248, 220, 255));
+  grad.addColorStop(0.35, rgba(255, 226, 77, 210));
+  grad.addColorStop(0.7, rgba(255, 193, 7, 115));
+  grad.addColorStop(1.0, rgba(255, 193, 7, 0));
+  gCtx.beginPath();
+  gCtx.arc(half, half, 72, 0, Math.PI * 2);
+  gCtx.fillStyle = grad;
+  gCtx.fill();
+  return canvas;
+}
+
 /**
  * Computes the exact center X and vertical coordinates for all 4 binding rings.
  */
@@ -468,21 +613,8 @@ function drawFourPointStar(
   ctx.restore();
 }
 
-/**
- * Renders the monthly SUN-SAT weekday row and 6x7 day grid inside the dark card body.
- */
-export function paintContent(
-  ctx: CanvasRenderingContext2D,
-  _contentRect: Rect,
-  state?: PopupRenderState
-): void {
-  if (!state) {
-    return;
-  }
-
+function paintWeekdayHeader(ctx: CanvasRenderingContext2D): void {
   ctx.save();
-
-  // 1. Weekday header row (SUN - SAT)
   const {
     columns,
     weekdayLabels,
@@ -492,7 +624,6 @@ export function paintContent(
     cellWidth,
     dividerY,
     dividerColor,
-    pillRadius,
   } = CALENDAR_SPEC;
   const weekdayCenterY = weekdayRowTop + weekdayRowHeight / 2;
 
@@ -507,15 +638,23 @@ export function paintContent(
     ctx.fillText(weekdayLabels[col], cx, weekdayCenterY);
   }
 
-  // Subtle divider line below weekdays
   ctx.beginPath();
   ctx.moveTo(CONTENT_RECT.x + 4, dividerY);
   ctx.lineTo(CONTENT_RECT.x + CONTENT_RECT.width - 4, dividerY);
   ctx.lineWidth = 1;
   ctx.strokeStyle = dividerColor;
   ctx.stroke();
+  ctx.restore();
+}
 
-  // 2. Day cells (1..days_in_month)
+function paintDayGrid(
+  ctx: CanvasRenderingContext2D,
+  state: PopupRenderState
+): void {
+  ctx.save();
+  const { pillRadius } = CALENDAR_SPEC;
+
+  // Day cells (1..days_in_month)
   const isViewingCurrentMonth =
     state.viewYear === state.today.year && state.viewMonth === state.today.month;
 
@@ -606,10 +745,26 @@ export function paintContent(
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(cell.day), cell.center.x, cell.center.y + 0.5);
+    ctx.fillText(DAY_LABELS[cell.day] ?? String(cell.day), cell.center.x, cell.center.y + 0.5);
   }
 
   ctx.restore();
+}
+
+/**
+ * Renders the monthly SUN-SAT weekday row and 6x7 day grid inside the dark card body.
+ */
+export function paintContent(
+  ctx: CanvasRenderingContext2D,
+  _contentRect: Rect,
+  state?: PopupRenderState
+): void {
+  if (!state) {
+    return;
+  }
+
+  paintWeekdayHeader(ctx);
+  paintDayGrid(ctx, state);
 }
 
 /**
@@ -618,6 +773,7 @@ export function paintContent(
  */
 function paintGlitterEffect(
   ctx: CanvasRenderingContext2D,
+  dpr: number,
   glitter: GlitterState | null
 ): void {
   if (!glitter || !glitter.active) {
@@ -649,33 +805,47 @@ function paintGlitterEffect(
   );
   ctx.clip();
 
-  // 1. Soft pulsing amber radial glow
+  // 1. Soft pulsing amber radial glow (pre-baked sprite when DOM canvas is available)
   const pulse = 0.78 + 0.22 * Math.sin(progress * Math.PI * 5.0);
   const glowRadius = 56 + 10 * Math.sin(progress * Math.PI * 2.5);
-  const glowAlpha = 0.42 * envelope * pulse;
-  const glowGrad = ctx.createRadialGradient(
-    glitter.origin.x,
-    glitter.origin.y,
-    4,
-    glitter.origin.x,
-    glitter.origin.y,
-    glowRadius
-  );
-  glowGrad.addColorStop(0.0, rgba(255, 248, 220, Math.round(255 * glowAlpha)));
-  glowGrad.addColorStop(
-    0.35,
-    rgba(255, 226, 77, Math.round(210 * glowAlpha))
-  );
-  glowGrad.addColorStop(
-    0.7,
-    rgba(255, 193, 7, Math.round(115 * glowAlpha))
-  );
-  glowGrad.addColorStop(1.0, rgba(255, 193, 7, 0));
+  const glowAlpha = Math.max(0, Math.min(1, 0.42 * envelope * pulse));
+  const glowSprite = rendererCache.glitterGlowCanvas;
+  if (glowSprite) {
+    const drawHalf = glowRadius * (80 / 72);
+    ctx.globalAlpha = glowAlpha;
+    ctx.drawImage(
+      glowSprite,
+      glitter.origin.x - drawHalf,
+      glitter.origin.y - drawHalf,
+      drawHalf * 2,
+      drawHalf * 2
+    );
+    ctx.globalAlpha = 1;
+  } else {
+    const glowGrad = ctx.createRadialGradient(
+      glitter.origin.x,
+      glitter.origin.y,
+      4,
+      glitter.origin.x,
+      glitter.origin.y,
+      glowRadius
+    );
+    glowGrad.addColorStop(0.0, rgba(255, 248, 220, Math.round(255 * glowAlpha)));
+    glowGrad.addColorStop(
+      0.35,
+      rgba(255, 226, 77, Math.round(210 * glowAlpha))
+    );
+    glowGrad.addColorStop(
+      0.7,
+      rgba(255, 193, 7, Math.round(115 * glowAlpha))
+    );
+    glowGrad.addColorStop(1.0, rgba(255, 193, 7, 0));
 
-  ctx.beginPath();
-  ctx.arc(glitter.origin.x, glitter.origin.y, glowRadius, 0, Math.PI * 2);
-  ctx.fillStyle = glowGrad;
-  ctx.fill();
+    ctx.beginPath();
+    ctx.arc(glitter.origin.x, glitter.origin.y, glowRadius, 0, Math.PI * 2);
+    ctx.fillStyle = glowGrad;
+    ctx.fill();
+  }
 
   // 2. Subtle golden shimmer sweep clipped inside today's focus pill
   if (progress < 0.55) {
@@ -715,6 +885,7 @@ function paintGlitterEffect(
   }
 
   // 3. Twinkling 4-point star sparkles and dust specks
+  let baseTransform = true;
   for (const p of glitter.particles) {
     const localProgress =
       (progress - p.delayRatio) / Math.max(0.01, 1 - p.delayRatio);
@@ -741,23 +912,43 @@ function paintGlitterEffect(
 
     if (p.kind === 'star') {
       const sizeScale = 0.6 + 0.55 * twinkle;
-      drawFourPointStar(
-        ctx,
-        px,
-        py,
-        p.size * sizeScale,
-        p.rotation + localProgress * p.rotationSpeed,
-        p.color,
-        alpha
-      );
+      const outerRadius = p.size * sizeScale;
+      if (alpha <= 0.005 || outerRadius <= 0.2) {
+        continue;
+      }
+      if (STAR_UNIT_PATH) {
+        ctx.setTransform(dpr, 0, 0, dpr, px * dpr, py * dpr);
+        ctx.rotate(p.rotation + localProgress * p.rotationSpeed);
+        ctx.scale(outerRadius, outerRadius);
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.fillStyle = p.color;
+        ctx.fill(STAR_UNIT_PATH);
+        baseTransform = false;
+      } else {
+        if (!baseTransform) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          baseTransform = true;
+        }
+        drawFourPointStar(
+          ctx,
+          px,
+          py,
+          outerRadius,
+          p.rotation + localProgress * p.rotationSpeed,
+          p.color,
+          alpha
+        );
+      }
     } else if (alpha > 0.01) {
-      ctx.save();
+      if (!baseTransform) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        baseTransform = true;
+      }
       ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
       ctx.beginPath();
       ctx.arc(px, py, p.size, 0, Math.PI * 2);
       ctx.fillStyle = p.color;
       ctx.fill();
-      ctx.restore();
     }
   }
 
@@ -768,8 +959,9 @@ function paintGlitterEffect(
  * Renders the "<", month name, ">", and 4-digit year in the lower clear band
  * of the glossy crimson header (y ~ 78..120, below rings and clear of close button).
  */
-function paintHeaderNavigation(
+function paintHeaderNavigationWithDpr(
   ctx: CanvasRenderingContext2D,
+  dpr: number,
   state: PopupRenderState
 ): void {
   const drawArrowButton = (
@@ -833,7 +1025,18 @@ function paintHeaderNavigation(
     state.nextPressed
   );
 
-  // Month name & Year text
+  const headerCanvas = ensureHeaderTextCanvas(dpr, state.viewYear, state.viewMonth);
+  if (headerCanvas) {
+    ctx.drawImage(
+      headerCanvas,
+      HEADER_RECT.x,
+      HEADER_RECT.y,
+      HEADER_RECT.width,
+      HEADER_RECT.height
+    );
+    return;
+  }
+
   ctx.save();
   ctx.textBaseline = 'middle';
   ctx.shadowColor = HEADER_NAV_SPEC.textShadowColor;
@@ -857,7 +1060,6 @@ function paintHeaderNavigation(
     HEADER_NAV_SPEC.yearRightX,
     HEADER_NAV_SPEC.textCenterY
   );
-
   ctx.restore();
 }
 
@@ -1100,26 +1302,39 @@ function paintPillButton(
     height: PILL_BUTTON_SPEC.rect.height,
   };
 
-  // 1. Multi-layer drop shadow underneath
-  const shadowCfg = state.pillPressed
-    ? PILL_BUTTON_SPEC.shadowPressed
-    : PILL_BUTTON_SPEC.shadowNormal;
-  for (let i = shadowCfg.layers; i >= 1; i--) {
-    const ratio = i / shadowCfg.layers;
-    const spread = shadowCfg.maxSpread * ratio;
-    const alpha = Math.round(Math.pow(1.0 - ratio, 2) * shadowCfg.baseAlpha);
-    if (alpha <= 0) {
-      continue;
-    }
-    const left = pillRect.x - 0.75 * spread;
-    const top = pillRect.y - 0.35 * spread + shadowCfg.offsetY;
-    const right = pillRect.x + pillRect.width + 0.75 * spread;
-    const bottom = pillRect.y + pillRect.height + spread + shadowCfg.offsetY;
-    const r = radius + 0.45 * spread;
+  // 1. Multi-layer drop shadow underneath (pre-baked sprite when DOM canvas is available)
+  const cachedShadow = state.pillPressed
+    ? rendererCache.pillShadowPressed
+    : rendererCache.pillShadowNormal;
+  if (cachedShadow) {
+    ctx.drawImage(
+      cachedShadow.canvas,
+      pillRect.x + cachedShadow.offsetX,
+      pillRect.y + cachedShadow.offsetY,
+      cachedShadow.logicalW,
+      cachedShadow.logicalH
+    );
+  } else {
+    const shadowCfg = state.pillPressed
+      ? PILL_BUTTON_SPEC.shadowPressed
+      : PILL_BUTTON_SPEC.shadowNormal;
+    for (let i = shadowCfg.layers; i >= 1; i--) {
+      const ratio = i / shadowCfg.layers;
+      const spread = shadowCfg.maxSpread * ratio;
+      const alpha = Math.round(Math.pow(1.0 - ratio, 2) * shadowCfg.baseAlpha);
+      if (alpha <= 0) {
+        continue;
+      }
+      const left = pillRect.x - 0.75 * spread;
+      const top = pillRect.y - 0.35 * spread + shadowCfg.offsetY;
+      const right = pillRect.x + pillRect.width + 0.75 * spread;
+      const bottom = pillRect.y + pillRect.height + spread + shadowCfg.offsetY;
+      const r = radius + 0.45 * spread;
 
-    traceRoundedRect(ctx, left, top, right - left, bottom - top, r, r);
-    ctx.fillStyle = rgba(0, 0, 0, alpha);
-    ctx.fill();
+      traceRoundedRect(ctx, left, top, right - left, bottom - top, r, r);
+      ctx.fillStyle = rgba(0, 0, 0, alpha);
+      ctx.fill();
+    }
   }
 
   // 2. Pill fill gradient
@@ -1215,6 +1430,110 @@ function paintPillButton(
   ctx.restore();
 }
 
+function ensureDprCaches(dpr: number, logoImage: HTMLImageElement | null): HTMLCanvasElement | null {
+  const logoReady = isLogoReady(logoImage);
+
+  if (rendererCache.dpr !== dpr) {
+    rendererCache.pillShadowNormal = buildPillShadowSprite(dpr, false);
+    rendererCache.pillShadowPressed = buildPillShadowSprite(dpr, true);
+    rendererCache.glitterGlowCanvas = buildGlitterGlowSprite(dpr);
+  }
+
+  if (
+    rendererCache.staticBaseCanvas &&
+    rendererCache.dpr === dpr &&
+    rendererCache.hasLogo === logoReady
+  ) {
+    return rendererCache.staticBaseCanvas;
+  }
+
+  const base = createCanvasLayer(WINDOW_SIZE.width, WINDOW_SIZE.height, dpr);
+  if (!base) {
+    rendererCache.dpr = dpr;
+    rendererCache.hasLogo = logoReady;
+    rendererCache.staticBaseCanvas = null;
+    return null;
+  }
+
+  const sCtx = base.getContext('2d', { alpha: true });
+  if (!sCtx) {
+    rendererCache.staticBaseCanvas = null;
+    return null;
+  }
+
+  sCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  sCtx.clearRect(0, 0, WINDOW_SIZE.width, WINDOW_SIZE.height);
+  sCtx.imageSmoothingEnabled = true;
+  sCtx.imageSmoothingQuality = 'high';
+
+  paintCardShadow(sCtx);
+  paintCardBody(sCtx);
+  paintWatermark(sCtx, logoImage);
+  paintWeekdayHeader(sCtx);
+  paintRedHeader(sCtx);
+  paintBindingRings(sCtx);
+
+  rendererCache.dpr = dpr;
+  rendererCache.hasLogo = logoReady;
+  rendererCache.staticBaseCanvas = base;
+  return base;
+}
+
+function ensureHeaderTextCanvas(
+  dpr: number,
+  viewYear: number,
+  viewMonth: number
+): HTMLCanvasElement | null {
+  if (
+    rendererCache.headerTextCanvas &&
+    rendererCache.headerTextDpr === dpr &&
+    rendererCache.headerTextYear === viewYear &&
+    rendererCache.headerTextMonth === viewMonth
+  ) {
+    return rendererCache.headerTextCanvas;
+  }
+
+  const canvas = createCanvasLayer(HEADER_RECT.width, HEADER_RECT.height, dpr);
+  if (!canvas) {
+    return null;
+  }
+  const hCtx = canvas.getContext('2d', { alpha: true });
+  if (!hCtx) {
+    return null;
+  }
+
+  hCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  hCtx.clearRect(0, 0, HEADER_RECT.width, HEADER_RECT.height);
+  hCtx.textBaseline = 'middle';
+  hCtx.shadowColor = HEADER_NAV_SPEC.textShadowColor;
+  hCtx.shadowBlur = 2;
+  hCtx.shadowOffsetY = 1;
+  hCtx.fillStyle = HEADER_NAV_SPEC.textColor;
+
+  const monthLabel = MONTH_NAMES[viewMonth] ?? '';
+  hCtx.font = HEADER_NAV_SPEC.monthFont;
+  hCtx.textAlign = 'center';
+  hCtx.fillText(
+    monthLabel,
+    HEADER_NAV_SPEC.monthCenterX - HEADER_RECT.x,
+    HEADER_NAV_SPEC.textCenterY - HEADER_RECT.y
+  );
+
+  hCtx.font = HEADER_NAV_SPEC.yearFont;
+  hCtx.textAlign = 'right';
+  hCtx.fillText(
+    String(viewYear),
+    HEADER_NAV_SPEC.yearRightX - HEADER_RECT.x,
+    HEADER_NAV_SPEC.textCenterY - HEADER_RECT.y
+  );
+
+  rendererCache.headerTextCanvas = canvas;
+  rendererCache.headerTextDpr = dpr;
+  rendererCache.headerTextYear = viewYear;
+  rendererCache.headerTextMonth = viewMonth;
+  return canvas;
+}
+
 /**
  * Full anti-aliased frame render pass for the transparent popup window.
  */
@@ -1226,19 +1545,30 @@ export function renderPopup(
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, WINDOW_SIZE.width, WINDOW_SIZE.height);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
 
-  paintCardShadow(ctx);
-  paintCardBody(ctx);
-  paintWatermark(ctx, state.logoImage);
-  paintContent(ctx, CONTENT_RECT, state);
-  paintGlitterEffect(ctx, state.glitter);
-  paintRedHeader(ctx);
-  paintHeaderNavigation(ctx, state);
-  paintBindingRings(ctx);
-  paintCloseButton(ctx, state.closeHovered, state.closePressed);
-  paintPillButton(ctx, state);
+  const staticBase = ensureDprCaches(dpr, state.logoImage);
+  if (staticBase) {
+    ctx.drawImage(staticBase, 0, 0, WINDOW_SIZE.width, WINDOW_SIZE.height);
+    paintDayGrid(ctx, state);
+    paintGlitterEffect(ctx, dpr, state.glitter);
+    paintHeaderNavigationWithDpr(ctx, dpr, state);
+    paintCloseButton(ctx, state.closeHovered, state.closePressed);
+    paintPillButton(ctx, state);
+  } else {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    paintCardShadow(ctx);
+    paintCardBody(ctx);
+    paintWatermark(ctx, state.logoImage);
+    paintContent(ctx, CONTENT_RECT, state);
+    paintGlitterEffect(ctx, dpr, state.glitter);
+    paintRedHeader(ctx);
+    paintHeaderNavigationWithDpr(ctx, dpr, state);
+    paintBindingRings(ctx);
+    paintCloseButton(ctx, state.closeHovered, state.closePressed);
+    paintPillButton(ctx, state);
+  }
 
   ctx.restore();
 }

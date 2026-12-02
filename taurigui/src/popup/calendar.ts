@@ -26,6 +26,58 @@ export const WEEKDAY_LABELS = [
   "SAT",
 ] as const;
 
+const DAY_LABELS: readonly string[] = [
+  "", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10",
+  "11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
+  "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
+];
+
+const STAR_UNIT_PATH: Path2D | null = (() => {
+  if (typeof Path2D === "undefined") return null;
+  const path = new Path2D();
+  for (let i = 0; i < 8; i++) {
+    const r = i % 2 === 0 ? 1 : 0.28;
+    const theta = (i * Math.PI) / 4;
+    const px = Math.cos(theta) * r;
+    const py = Math.sin(theta) * r;
+    if (i === 0) path.moveTo(px, py);
+    else path.lineTo(px, py);
+  }
+  path.closePath();
+  return path;
+})();
+
+let cachedGlowSprite: HTMLCanvasElement | null = null;
+const GLOW_SPRITE_SIZE = 128;
+const GLOW_SPRITE_HALF = GLOW_SPRITE_SIZE / 2;
+const GLOW_SPRITE_RADIUS = 60;
+
+function getGlowSprite(): HTMLCanvasElement | null {
+  if (cachedGlowSprite) return cachedGlowSprite;
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = GLOW_SPRITE_SIZE;
+  canvas.height = GLOW_SPRITE_SIZE;
+  const gctx = canvas.getContext("2d");
+  if (!gctx) return null;
+  const grad = gctx.createRadialGradient(
+    GLOW_SPRITE_HALF,
+    GLOW_SPRITE_HALF,
+    2,
+    GLOW_SPRITE_HALF,
+    GLOW_SPRITE_HALF,
+    GLOW_SPRITE_RADIUS,
+  );
+  grad.addColorStop(0, "rgba(255, 248, 220, 0.34)");
+  grad.addColorStop(0.4, "rgba(255, 226, 77, 0.22)");
+  grad.addColorStop(0.75, "rgba(255, 193, 7, 0.09)");
+  grad.addColorStop(1, "rgba(255, 193, 7, 0)");
+  gctx.fillStyle = grad;
+  gctx.fillRect(0, 0, GLOW_SPRITE_SIZE, GLOW_SPRITE_SIZE);
+  cachedGlowSprite = canvas;
+  return cachedGlowSprite;
+}
+
 const GRID_ROWS = 6;
 const GRID_COLS = 7;
 const WEEKDAY_HEADER_HEIGHT = 30;
@@ -144,19 +196,6 @@ function getGridMetrics(contentRect: Rect): {
   return {
     colWidth: contentRect.w / GRID_COLS,
     gridTop: contentRect.y + WEEKDAY_HEADER_HEIGHT + DIVIDER_GAP,
-  };
-}
-
-function getDayCellIndex(
-  year: number,
-  month: number,
-  day: number,
-): { row: number; col: number } {
-  const firstWeekday = getFirstWeekday(year, month);
-  const offset = firstWeekday + (day - 1);
-  return {
-    row: Math.floor(offset / GRID_COLS),
-    col: offset % GRID_COLS,
   };
 }
 
@@ -294,34 +333,46 @@ function drawFourPointStar(
   alpha: number,
 ): void {
   if (alpha <= 0.005 || outerR <= 0.3) return;
-  const innerR = outerR * 0.28;
 
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rotation);
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
 
-  ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const r = i % 2 === 0 ? outerR : innerR;
-    const theta = (i * Math.PI) / 4;
-    const px = Math.cos(theta) * r;
-    const py = Math.sin(theta) * r;
-    if (i === 0) {
-      ctx.moveTo(px, py);
-    } else {
-      ctx.lineTo(px, py);
-    }
-  }
-  ctx.closePath();
-  ctx.fillStyle = color;
-  ctx.fill();
+  if (STAR_UNIT_PATH) {
+    ctx.scale(outerR, outerR);
+    ctx.fillStyle = color;
+    ctx.fill(STAR_UNIT_PATH);
 
-  // Crisp bright pinpoint center
-  ctx.beginPath();
-  ctx.arc(0, 0, Math.max(0.7, outerR * 0.2), 0, Math.PI * 2);
-  ctx.fillStyle = COLOR_GOLD_CORE;
-  ctx.fill();
+    // Crisp bright pinpoint center
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(0.7 / outerR, 0.2), 0, Math.PI * 2);
+    ctx.fillStyle = COLOR_GOLD_CORE;
+    ctx.fill();
+  } else {
+    const innerR = outerR * 0.28;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const r = i % 2 === 0 ? outerR : innerR;
+      const theta = (i * Math.PI) / 4;
+      const px = Math.cos(theta) * r;
+      const py = Math.sin(theta) * r;
+      if (i === 0) {
+        ctx.moveTo(px, py);
+      } else {
+        ctx.lineTo(px, py);
+      }
+    }
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+
+    // Crisp bright pinpoint center
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(0.7, outerR * 0.2), 0, Math.PI * 2);
+    ctx.fillStyle = COLOR_GOLD_CORE;
+    ctx.fill();
+  }
 
   ctx.restore();
 }
@@ -351,15 +402,23 @@ function drawTodayGlitter(
   // 1. Soft pulsing amber radial glow centered on today's date cell
   const pulse = 1 + 0.14 * Math.sin(elapsed * 0.013);
   const glowRadius = 42 * pulse;
-  const glowGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, glowRadius);
-  glowGrad.addColorStop(0, `rgba(255, 248, 220, ${(0.34 * fade).toFixed(4)})`);
-  glowGrad.addColorStop(0.4, `rgba(255, 226, 77, ${(0.22 * fade).toFixed(4)})`);
-  glowGrad.addColorStop(0.75, `rgba(255, 193, 7, ${(0.09 * fade).toFixed(4)})`);
-  glowGrad.addColorStop(1, "rgba(255, 193, 7, 0)");
-  ctx.fillStyle = glowGrad;
-  ctx.beginPath();
-  ctx.arc(cx, cy, glowRadius, 0, Math.PI * 2);
-  ctx.fill();
+  const glowSprite = getGlowSprite();
+  if (glowSprite && fade > 0.002) {
+    const drawHalf = glowRadius * (GLOW_SPRITE_HALF / GLOW_SPRITE_RADIUS);
+    ctx.globalAlpha = fade;
+    ctx.drawImage(glowSprite, cx - drawHalf, cy - drawHalf, drawHalf * 2, drawHalf * 2);
+    ctx.globalAlpha = 1;
+  } else {
+    const glowGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, glowRadius);
+    glowGrad.addColorStop(0, `rgba(255, 248, 220, ${(0.34 * fade).toFixed(4)})`);
+    glowGrad.addColorStop(0.4, `rgba(255, 226, 77, ${(0.22 * fade).toFixed(4)})`);
+    glowGrad.addColorStop(0.75, `rgba(255, 193, 7, ${(0.09 * fade).toFixed(4)})`);
+    glowGrad.addColorStop(1, "rgba(255, 193, 7, 0)");
+    ctx.fillStyle = glowGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, glowRadius, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // 2. Expanding soft golden burst halo ring during initial 750ms
   const ringT = Math.min(1, elapsed / 750);
@@ -438,144 +497,186 @@ function drawTodayGlitter(
   ctx.restore();
 }
 
+function paintStaticWeekdayHeader(
+  ctx: CanvasRenderingContext2D,
+  contentRect: Rect,
+): void {
+  const { colWidth } = getGridMetrics(contentRect);
+
+  // 1. Weekday header row (`SUN` .. `SAT`)
+  const headerCenterY = contentRect.y + WEEKDAY_HEADER_HEIGHT / 2;
+  ctx.font = '700 11.5px "Segoe UI", system-ui, -apple-system, sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  for (let col = 0; col < GRID_COLS; col++) {
+    const cx = contentRect.x + colWidth * (col + 0.5);
+    ctx.fillStyle = col === 0 ? COLOR_SUNDAY : COLOR_WEEKDAY_HEADER;
+    ctx.fillText(WEEKDAY_LABELS[col], cx, headerCenterY);
+  }
+
+  // Subtle hairline divider below weekday headers
+  const dividerY = contentRect.y + WEEKDAY_HEADER_HEIGHT + 5.5;
+  ctx.beginPath();
+  ctx.moveTo(contentRect.x + 8, dividerY);
+  ctx.lineTo(contentRect.x + contentRect.w - 8, dividerY);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+  ctx.stroke();
+}
+
+function paintDynamicCalendarDays(
+  ctx: CanvasRenderingContext2D,
+  contentRect: Rect,
+  cal: CalendarState,
+  now: number,
+): void {
+  // 2. Monthly day grid (6 rows x 7 columns)
+  const firstWeekday = getFirstWeekday(cal.viewYear, cal.viewMonth);
+  const daysInMonth = getDaysInMonth(cal.viewYear, cal.viewMonth);
+  const isCurrentMonth =
+    cal.viewYear === cal.today.year && cal.viewMonth === cal.today.month;
+  const focusedDay =
+    cal.focusedDate !== null &&
+    cal.focusedDate.year === cal.viewYear &&
+    cal.focusedDate.month === cal.viewMonth
+      ? cal.focusedDate.day
+      : -1;
+
+  let todayPillRect: Rect | null = null;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  let lastBoldState: boolean | null = null;
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    const idx = firstWeekday + day - 1;
+    const row = (idx / GRID_COLS) | 0;
+    const col = idx % GRID_COLS;
+    const pillRect = getCellPillRect(contentRect, row, col);
+    const cx = pillRect.x + pillRect.w / 2;
+    const cy = pillRect.y + pillRect.h / 2 + 0.5;
+
+    const isToday = isCurrentMonth && day === cal.today.day;
+    const isFocused = day === focusedDay;
+    const isHovered = cal.hoveredDay === day;
+
+    if (isToday) {
+      todayPillRect = pillRect;
+    }
+
+    // Cell pill/ring background & border
+    if (isToday && isFocused) {
+      roundedRectPath(
+        ctx,
+        pillRect.x,
+        pillRect.y,
+        pillRect.w,
+        pillRect.h,
+        CELL_PILL_RADIUS,
+      );
+      ctx.fillStyle = isHovered
+        ? "rgba(255, 193, 7, 0.28)"
+        : "rgba(255, 193, 7, 0.22)";
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = COLOR_AMBER;
+      ctx.stroke();
+    } else if (isToday) {
+      roundedRectPath(
+        ctx,
+        pillRect.x,
+        pillRect.y,
+        pillRect.w,
+        pillRect.h,
+        CELL_PILL_RADIUS,
+      );
+      ctx.fillStyle = isHovered
+        ? "rgba(255, 193, 7, 0.18)"
+        : "rgba(255, 193, 7, 0.11)";
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = "rgba(255, 193, 7, 0.72)";
+      ctx.stroke();
+    } else if (isFocused) {
+      roundedRectPath(
+        ctx,
+        pillRect.x,
+        pillRect.y,
+        pillRect.w,
+        pillRect.h,
+        CELL_PILL_RADIUS,
+      );
+      ctx.fillStyle = isHovered
+        ? "rgba(255, 255, 255, 0.13)"
+        : "rgba(255, 255, 255, 0.09)";
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.34)";
+      ctx.stroke();
+    } else if (isHovered) {
+      roundedRectPath(
+        ctx,
+        pillRect.x,
+        pillRect.y,
+        pillRect.w,
+        pillRect.h,
+        CELL_PILL_RADIUS,
+      );
+      ctx.fillStyle = "rgba(255, 255, 255, 0.075)";
+      ctx.fill();
+      ctx.lineWidth = 1.0;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+      ctx.stroke();
+    }
+
+    // Day number
+    const useBold = isToday || isFocused;
+    if (useBold !== lastBoldState) {
+      ctx.font = useBold
+        ? '700 15px "Segoe UI", system-ui, -apple-system, sans-serif'
+        : '500 15px "Segoe UI", system-ui, -apple-system, sans-serif';
+      lastBoldState = useBold;
+    }
+    if (isToday) {
+      ctx.fillStyle = isFocused ? COLOR_GOLD_CORE : COLOR_GOLD_LIGHT;
+    } else if (col === 0) {
+      ctx.fillStyle = COLOR_SUNDAY;
+    } else {
+      ctx.fillStyle = COLOR_DATE_DEFAULT;
+    }
+    ctx.fillText(DAY_LABELS[day] ?? String(day), cx, cy);
+  }
+
+  // 3. Golden glitter animation centered on today's cell (when active)
+  if (todayPillRect && cal.glitter.active) {
+    drawTodayGlitter(ctx, todayPillRect, cal.glitter, now);
+  }
+}
+
 export function createCalendarContentHooks(cal: CalendarState): ContentHooks {
   return {
+    paintStaticContent(
+      ctx: CanvasRenderingContext2D,
+      contentRect: Rect,
+    ): void {
+      paintStaticWeekdayHeader(ctx, contentRect);
+    },
+
+    paintDynamicContent(
+      ctx: CanvasRenderingContext2D,
+      contentRect: Rect,
+      now: number,
+    ): void {
+      paintDynamicCalendarDays(ctx, contentRect, cal, now);
+    },
+
     paintContent(
       ctx: CanvasRenderingContext2D,
       contentRect: Rect,
       now: number,
     ): void {
-      const { colWidth } = getGridMetrics(contentRect);
-
-      // 1. Weekday header row (`SUN` .. `SAT`)
-      const headerCenterY = contentRect.y + WEEKDAY_HEADER_HEIGHT / 2;
-      ctx.font = '700 11.5px "Segoe UI", system-ui, -apple-system, sans-serif';
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-
-      for (let col = 0; col < GRID_COLS; col++) {
-        const cx = contentRect.x + colWidth * (col + 0.5);
-        ctx.fillStyle = col === 0 ? COLOR_SUNDAY : COLOR_WEEKDAY_HEADER;
-        ctx.fillText(WEEKDAY_LABELS[col], cx, headerCenterY);
-      }
-
-      // Subtle hairline divider below weekday headers
-      const dividerY = contentRect.y + WEEKDAY_HEADER_HEIGHT + 5.5;
-      ctx.beginPath();
-      ctx.moveTo(contentRect.x + 8, dividerY);
-      ctx.lineTo(contentRect.x + contentRect.w - 8, dividerY);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
-      ctx.stroke();
-
-      // 2. Monthly day grid (6 rows x 7 columns)
-      const daysInMonth = getDaysInMonth(cal.viewYear, cal.viewMonth);
-      const isCurrentMonth =
-        cal.viewYear === cal.today.year && cal.viewMonth === cal.today.month;
-
-      let todayPillRect: Rect | null = null;
-
-      for (let day = 1; day <= daysInMonth; day++) {
-        const { row, col } = getDayCellIndex(cal.viewYear, cal.viewMonth, day);
-        const pillRect = getCellPillRect(contentRect, row, col);
-        const cx = pillRect.x + pillRect.w / 2;
-        const cy = pillRect.y + pillRect.h / 2 + 0.5;
-
-        const isToday = isCurrentMonth && day === cal.today.day;
-        const cellDate: CalendarDate = {
-          year: cal.viewYear,
-          month: cal.viewMonth,
-          day,
-        };
-        const isFocused = datesEqual(cal.focusedDate, cellDate);
-        const isHovered = cal.hoveredDay === day;
-
-        if (isToday) {
-          todayPillRect = pillRect;
-        }
-
-        // Cell pill/ring background & border
-        if (isToday && isFocused) {
-          roundedRectPath(
-            ctx,
-            pillRect.x,
-            pillRect.y,
-            pillRect.w,
-            pillRect.h,
-            CELL_PILL_RADIUS,
-          );
-          ctx.fillStyle = isHovered
-            ? "rgba(255, 193, 7, 0.28)"
-            : "rgba(255, 193, 7, 0.22)";
-          ctx.fill();
-          ctx.lineWidth = 1.8;
-          ctx.strokeStyle = COLOR_AMBER;
-          ctx.stroke();
-        } else if (isToday) {
-          roundedRectPath(
-            ctx,
-            pillRect.x,
-            pillRect.y,
-            pillRect.w,
-            pillRect.h,
-            CELL_PILL_RADIUS,
-          );
-          ctx.fillStyle = isHovered
-            ? "rgba(255, 193, 7, 0.18)"
-            : "rgba(255, 193, 7, 0.11)";
-          ctx.fill();
-          ctx.lineWidth = 1.4;
-          ctx.strokeStyle = "rgba(255, 193, 7, 0.72)";
-          ctx.stroke();
-        } else if (isFocused) {
-          roundedRectPath(
-            ctx,
-            pillRect.x,
-            pillRect.y,
-            pillRect.w,
-            pillRect.h,
-            CELL_PILL_RADIUS,
-          );
-          ctx.fillStyle = isHovered
-            ? "rgba(255, 255, 255, 0.13)"
-            : "rgba(255, 255, 255, 0.09)";
-          ctx.fill();
-          ctx.lineWidth = 1.4;
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.34)";
-          ctx.stroke();
-        } else if (isHovered) {
-          roundedRectPath(
-            ctx,
-            pillRect.x,
-            pillRect.y,
-            pillRect.w,
-            pillRect.h,
-            CELL_PILL_RADIUS,
-          );
-          ctx.fillStyle = "rgba(255, 255, 255, 0.075)";
-          ctx.fill();
-          ctx.lineWidth = 1.0;
-          ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
-          ctx.stroke();
-        }
-
-        // Day number
-        const weight = isToday || isFocused ? "700" : "500";
-        ctx.font = `${weight} 15px "Segoe UI", system-ui, -apple-system, sans-serif`;
-        if (isToday) {
-          ctx.fillStyle = isFocused ? COLOR_GOLD_CORE : COLOR_GOLD_LIGHT;
-        } else if (col === 0) {
-          ctx.fillStyle = COLOR_SUNDAY;
-        } else {
-          ctx.fillStyle = COLOR_DATE_DEFAULT;
-        }
-        ctx.fillText(String(day), cx, cy);
-      }
-
-      // 3. Golden glitter animation centered on today's cell (when active)
-      if (todayPillRect && cal.glitter.active) {
-        drawTodayGlitter(ctx, todayPillRect, cal.glitter, now);
-      }
+      paintStaticWeekdayHeader(ctx, contentRect);
+      paintDynamicCalendarDays(ctx, contentRect, cal, now);
     },
 
     hitTestContent(pt: Point, contentRect: Rect): boolean {

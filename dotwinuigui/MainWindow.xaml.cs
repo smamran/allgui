@@ -52,10 +52,38 @@ public sealed partial class MainWindow : Window
     private readonly AppWindow _appWindow;
     private readonly CalendarView _calendarView;
     private readonly List<Rectangle> _pillShadowRects = new(CalendarPopupTheme.PillNormalShadowLayers);
+    private readonly List<SolidColorBrush> _pillShadowNormalBrushes = new(CalendarPopupTheme.PillNormalShadowLayers);
+    private readonly List<SolidColorBrush> _pillShadowPressedBrushes = new(CalendarPopupTheme.PillPressedShadowLayers);
 
-    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _pillAnimTimer;
+    private readonly SolidColorBrush _navPressedFillBrush = new(CalendarPopupTheme.NavPressedFill);
+    private readonly SolidColorBrush _navHoverFillBrush = new(CalendarPopupTheme.NavHoverFill);
+    private readonly SolidColorBrush _navHoverBorderBrush = new(CalendarPopupTheme.NavHoverBorder);
+    private readonly SolidColorBrush _navStrokeNormalBrush = new(CalendarPopupTheme.NavStrokeNormal);
+    private readonly SolidColorBrush _navStrokeHoverBrush = new(CalendarPopupTheme.NavStrokeHover);
+    private readonly SolidColorBrush _navStrokePressedBrush = new(CalendarPopupTheme.NavStrokePressed);
+
+    private readonly SolidColorBrush _closePressedFillBrush = new(CalendarPopupTheme.ClosePressedFill);
+    private readonly SolidColorBrush _closeHoverFillBrush = new(CalendarPopupTheme.CloseHoverFill);
+    private readonly SolidColorBrush _closeHoverBorderBrush = new(CalendarPopupTheme.CloseHoverBorder);
+    private readonly SolidColorBrush _closeStrokeNormalBrush = new(CalendarPopupTheme.CloseStrokeNormal);
+    private readonly SolidColorBrush _closeStrokeHoverBrush = new(CalendarPopupTheme.CloseStrokeHover);
+    private readonly SolidColorBrush _closeStrokePressedBrush = new(CalendarPopupTheme.CloseStrokePressed);
+
+    private readonly LinearGradientBrush _pillFillBrush = CreateVerticalBrush(
+        (0.00, CalendarPopupTheme.PillNormalTop),
+        (0.48, CalendarPopupTheme.PillNormalMid),
+        (1.00, CalendarPopupTheme.PillNormalBottom));
+    private readonly LinearGradientBrush _pillSpecularBrush = CreateVerticalBrush(
+        (0.00, Color.FromArgb(145, 255, 255, 255)),
+        (0.45, Color.FromArgb(0, 255, 255, 255)),
+        (1.00, Color.FromArgb(0, 255, 255, 255)));
+
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _clickThroughTimer;
     private readonly Stopwatch _pillAnimClock = new();
+    private bool _pillRenderAttached;
+    private bool? _lastPillShadowPressed;
+    private bool? _lastPillVisualPressed;
+    private NativeWindowHelper.POINT _lastPollCursor = new() { X = int.MinValue, Y = int.MinValue };
 
     private CaptureTarget _captureTarget = CaptureTarget.None;
     private bool _isCloseHovered;
@@ -117,12 +145,8 @@ public sealed partial class MainWindow : Window
         UpdateCloseButtonVisuals();
         UpdatePillButtonVisuals();
 
-        _pillAnimTimer = DispatcherQueue.CreateTimer();
-        _pillAnimTimer.Interval = TimeSpan.FromMilliseconds(8);
-        _pillAnimTimer.Tick += OnPillAnimTick;
-
         _clickThroughTimer = DispatcherQueue.CreateTimer();
-        _clickThroughTimer.Interval = TimeSpan.FromMilliseconds(24);
+        _clickThroughTimer.Interval = TimeSpan.FromMilliseconds(33);
         _clickThroughTimer.Tick += OnClickThroughTick;
         _clickThroughTimer.Start();
 
@@ -170,9 +194,14 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isDisposed = true;
-        _pillAnimTimer.Stop();
+        if (_pillRenderAttached)
+        {
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnPillCompositionRendering;
+            _pillRenderAttached = false;
+        }
         _clickThroughTimer.Stop();
         _calendarView.DisposeTimers();
+        NativeWindowHelper.ClearWindowCache(_hwnd);
         if (_captureTarget == CaptureTarget.HeaderDrag)
         {
             NativeWindowHelper.ReleaseCapture();
@@ -214,33 +243,32 @@ public sealed partial class MainWindow : Window
         UpdateNavButtonVisual(NextMonthCircle, NextMonthChevron, _isNextHovered, _isNextPressed);
     }
 
-    private static void UpdateNavButtonVisual(Ellipse circle, Polyline chevron, bool isHovered, bool isPressed)
+    private void UpdateNavButtonVisual(Ellipse circle, Polyline chevron, bool isHovered, bool isPressed)
     {
         if (isPressed)
         {
             circle.Visibility = Visibility.Visible;
-            circle.Fill = new SolidColorBrush(CalendarPopupTheme.NavPressedFill);
+            circle.Fill = _navPressedFillBrush;
             circle.StrokeThickness = 0;
             circle.Stroke = null;
         }
         else if (isHovered)
         {
             circle.Visibility = Visibility.Visible;
-            circle.Fill = new SolidColorBrush(CalendarPopupTheme.NavHoverFill);
+            circle.Fill = _navHoverFillBrush;
             circle.StrokeThickness = 1.0;
-            circle.Stroke = new SolidColorBrush(CalendarPopupTheme.NavHoverBorder);
+            circle.Stroke = _navHoverBorderBrush;
         }
         else
         {
             circle.Visibility = Visibility.Collapsed;
         }
 
-        Color stroke = isPressed
-            ? CalendarPopupTheme.NavStrokePressed
+        chevron.Stroke = isPressed
+            ? _navStrokePressedBrush
             : isHovered
-                ? CalendarPopupTheme.NavStrokeHover
-                : CalendarPopupTheme.NavStrokeNormal;
-        chevron.Stroke = new SolidColorBrush(stroke);
+                ? _navStrokeHoverBrush
+                : _navStrokeNormalBrush;
     }
 
     private void BuildVectorChrome()
@@ -251,6 +279,8 @@ public sealed partial class MainWindow : Window
         BuildMetallicRings();
         BuildPillShadows();
 
+        PillBackground.Fill = _pillFillBrush;
+        PillInnerSpecular.Stroke = _pillSpecularBrush;
         PillOuterBorder.Stroke = new SolidColorBrush(CalendarPopupTheme.PillBorderColor);
         PillLabelText.Foreground = new SolidColorBrush(CalendarPopupTheme.PillTextColor);
         PillLabelText.Text = ActionButtonText;
@@ -605,14 +635,33 @@ public sealed partial class MainWindow : Window
     {
         for (int i = 0; i < CalendarPopupTheme.PillNormalShadowLayers; i++)
         {
+            int layerNum = CalendarPopupTheme.PillNormalShadowLayers - i;
+            double ratio = layerNum / (double)CalendarPopupTheme.PillNormalShadowLayers;
+            byte alpha = (byte)Math.Round(Math.Pow(1.0 - ratio, 2.0) * CalendarPopupTheme.PillNormalShadowBaseAlpha);
+            _pillShadowNormalBrushes.Add(new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0)));
+
             var shadow = new Rectangle();
             _pillShadowRects.Add(shadow);
             PillShadowLayer.Children.Add(shadow);
+        }
+
+        for (int i = 0; i < CalendarPopupTheme.PillPressedShadowLayers; i++)
+        {
+            int layerNum = CalendarPopupTheme.PillPressedShadowLayers - i;
+            double ratio = layerNum / (double)CalendarPopupTheme.PillPressedShadowLayers;
+            byte alpha = (byte)Math.Round(Math.Pow(1.0 - ratio, 2.0) * CalendarPopupTheme.PillPressedShadowBaseAlpha);
+            _pillShadowPressedBrushes.Add(new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0)));
         }
     }
 
     private void UpdatePillShadows()
     {
+        if (_lastPillShadowPressed == _isPillPressed)
+        {
+            return;
+        }
+        _lastPillShadowPressed = _isPillPressed;
+
         int layerCount = _isPillPressed
             ? CalendarPopupTheme.PillPressedShadowLayers
             : CalendarPopupTheme.PillNormalShadowLayers;
@@ -622,9 +671,7 @@ public sealed partial class MainWindow : Window
         double offsetY = _isPillPressed
             ? CalendarPopupTheme.PillPressedShadowOffsetY
             : CalendarPopupTheme.PillNormalShadowOffsetY;
-        double baseAlpha = _isPillPressed
-            ? CalendarPopupTheme.PillPressedShadowBaseAlpha
-            : CalendarPopupTheme.PillNormalShadowBaseAlpha;
+        List<SolidColorBrush> brushes = _isPillPressed ? _pillShadowPressedBrushes : _pillShadowNormalBrushes;
 
         Rect pillRect = CalendarPopupTheme.PillRect;
         double pillTop = _isPillPressed ? pillRect.Y + CalendarPopupTheme.PillPressedOffsetY : pillRect.Y;
@@ -638,11 +685,9 @@ public sealed partial class MainWindow : Window
                 continue;
             }
 
-            // Draw from outermost (layerCount) down to innermost (1)
             int layerNum = layerCount - idx;
             double ratio = layerNum / (double)layerCount;
             double spread = maxSpread * ratio;
-            byte alpha = (byte)Math.Round(Math.Pow(1.0 - ratio, 2.0) * baseAlpha);
 
             double left = pillRect.X - 0.75 * spread;
             double top = pillTop - 0.35 * spread + offsetY;
@@ -655,7 +700,7 @@ public sealed partial class MainWindow : Window
             rect.Height = bottom - top;
             rect.RadiusX = radius;
             rect.RadiusY = radius;
-            rect.Fill = new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0));
+            rect.Fill = brushes[idx];
             Canvas.SetLeft(rect, left);
             Canvas.SetTop(rect, top);
         }
@@ -666,28 +711,27 @@ public sealed partial class MainWindow : Window
         if (_isClosePressed)
         {
             CloseButtonCircle.Visibility = Visibility.Visible;
-            CloseButtonCircle.Fill = new SolidColorBrush(CalendarPopupTheme.ClosePressedFill);
+            CloseButtonCircle.Fill = _closePressedFillBrush;
             CloseButtonCircle.StrokeThickness = 0;
             CloseButtonCircle.Stroke = null;
         }
         else if (_isCloseHovered)
         {
             CloseButtonCircle.Visibility = Visibility.Visible;
-            CloseButtonCircle.Fill = new SolidColorBrush(CalendarPopupTheme.CloseHoverFill);
+            CloseButtonCircle.Fill = _closeHoverFillBrush;
             CloseButtonCircle.StrokeThickness = 1.0;
-            CloseButtonCircle.Stroke = new SolidColorBrush(CalendarPopupTheme.CloseHoverBorder);
+            CloseButtonCircle.Stroke = _closeHoverBorderBrush;
         }
         else
         {
             CloseButtonCircle.Visibility = Visibility.Collapsed;
         }
 
-        Color crossColor = _isClosePressed
-            ? CalendarPopupTheme.CloseStrokePressed
+        SolidColorBrush crossBrush = _isClosePressed
+            ? _closeStrokePressedBrush
             : _isCloseHovered
-                ? CalendarPopupTheme.CloseStrokeHover
-                : CalendarPopupTheme.CloseStrokeNormal;
-        var crossBrush = new SolidColorBrush(crossColor);
+                ? _closeStrokeHoverBrush
+                : _closeStrokeNormalBrush;
         CloseCrossLine1.Stroke = crossBrush;
         CloseCrossLine2.Stroke = crossBrush;
 
@@ -707,10 +751,17 @@ public sealed partial class MainWindow : Window
     {
         UpdatePillShadows();
 
-        double pillTop = _isPillPressed
-            ? CalendarPopupTheme.PillRect.Y + CalendarPopupTheme.PillPressedOffsetY
-            : CalendarPopupTheme.PillRect.Y;
-        Canvas.SetTop(PillButtonHost, pillTop);
+        if (_lastPillVisualPressed != _isPillPressed)
+        {
+            _lastPillVisualPressed = _isPillPressed;
+            double pillTop = _isPillPressed
+                ? CalendarPopupTheme.PillRect.Y + CalendarPopupTheme.PillPressedOffsetY
+                : CalendarPopupTheme.PillRect.Y;
+            Canvas.SetTop(PillButtonHost, pillTop);
+
+            byte rimAlpha = _isPillPressed ? (byte)80 : (byte)145;
+            _pillSpecularBrush.GradientStops[0].Color = Color.FromArgb(rimAlpha, 255, 255, 255);
+        }
 
         Color topColor;
         Color midColor;
@@ -728,42 +779,40 @@ public sealed partial class MainWindow : Window
             bottomColor = CalendarPopupTheme.LerpColor(CalendarPopupTheme.PillNormalBottom, CalendarPopupTheme.PillHoverBottom, _pillHoverProgress);
         }
 
-        PillBackground.Fill = CreateVerticalBrush(
-            (0.00, topColor),
-            (0.48, midColor),
-            (1.00, bottomColor));
-
-        byte rimAlpha = _isPillPressed ? (byte)80 : (byte)145;
-        PillInnerSpecular.Stroke = CreateVerticalBrush(
-            (0.00, Color.FromArgb(rimAlpha, 255, 255, 255)),
-            (0.45, Color.FromArgb(0, 255, 255, 255)),
-            (1.00, Color.FromArgb(0, 255, 255, 255)));
+        _pillFillBrush.GradientStops[0].Color = topColor;
+        _pillFillBrush.GradientStops[1].Color = midColor;
+        _pillFillBrush.GradientStops[2].Color = bottomColor;
     }
 
     private void StartPillHoverAnimation(bool hovered)
     {
         double target = hovered ? 1.0 : 0.0;
-        if (Math.Abs(_pillAnimTargetProgress - target) < 1e-4 && _pillAnimTimer.IsRunning)
+        if (Math.Abs(_pillAnimTargetProgress - target) < 1e-4 && _pillRenderAttached)
         {
             return;
         }
 
         if (Math.Abs(_pillHoverProgress - target) < 1e-4)
         {
-            _pillAnimTimer.Stop();
+            if (_pillRenderAttached)
+            {
+                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnPillCompositionRendering;
+                _pillRenderAttached = false;
+            }
             return;
         }
 
         _pillAnimStartProgress = _pillHoverProgress;
         _pillAnimTargetProgress = target;
         _pillAnimClock.Restart();
-        if (!_pillAnimTimer.IsRunning)
+        if (!_pillRenderAttached)
         {
-            _pillAnimTimer.Start();
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnPillCompositionRendering;
+            _pillRenderAttached = true;
         }
     }
 
-    private void OnPillAnimTick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    private void OnPillCompositionRendering(object? sender, object e)
     {
         double t = Math.Clamp(_pillAnimClock.Elapsed.TotalMilliseconds / CalendarPopupTheme.PillHoverAnimationMs, 0.0, 1.0);
         // Smooth cubic ease-out
@@ -778,7 +827,11 @@ public sealed partial class MainWindow : Window
         if (t >= 1.0)
         {
             _pillHoverProgress = _pillAnimTargetProgress;
-            _pillAnimTimer.Stop();
+            if (_pillRenderAttached)
+            {
+                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnPillCompositionRendering;
+                _pillRenderAttached = false;
+            }
         }
     }
 
@@ -789,10 +842,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (!NativeWindowHelper.TryGetCursorInWindowDip(_hwnd, out Point dip))
+        if (!NativeWindowHelper.TryGetCursorInWindowDip(_hwnd, out Point dip, out NativeWindowHelper.POINT rawCursor))
         {
             return;
         }
+
+        if (rawCursor.X == _lastPollCursor.X && rawCursor.Y == _lastPollCursor.Y)
+        {
+            return;
+        }
+        _lastPollCursor = rawCursor;
 
         bool insideWindowRect =
             dip.X >= 0 && dip.X <= CalendarPopupTheme.WindowWidth &&

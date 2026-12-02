@@ -29,6 +29,10 @@ export interface CalendarDate {
 export interface ContentHooks {
   /** Paint custom content inside the dark body content area (`56, 140, 380, 385`). */
   paintContent(ctx: CanvasRenderingContext2D, contentRect: Rect, now: number): void;
+  /** Optional split static layer hook (e.g., weekday headers & divider) eligible for offscreen caching. */
+  paintStaticContent?(ctx: CanvasRenderingContext2D, contentRect: Rect): void;
+  /** Optional split dynamic layer hook (e.g., day cells & animations) drawn over cached static layer. */
+  paintDynamicContent?(ctx: CanvasRenderingContext2D, contentRect: Rect, now: number): void;
   /** Hit-test interactive elements inside the content area. */
   hitTestContent(pt: Point, contentRect: Rect): boolean;
 }

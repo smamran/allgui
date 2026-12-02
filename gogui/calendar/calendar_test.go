@@ -276,3 +276,41 @@ func TestCalendarRender125DPI(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkRenderDynamicFrameWithGlitter(b *testing.B) {
+	now := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.Local)
+	cal, err := NewWithClock(func() time.Time { return now })
+	if err != nil {
+		b.Fatalf("NewWithClock failed: %v", err)
+	}
+	defer cal.Close()
+
+	fonts, err := popup.LoadFonts()
+	if err != nil {
+		b.Fatalf("LoadFonts failed: %v", err)
+	}
+	defer fonts.Close()
+
+	cal.TriggerToday()
+	hooks := cal.Hooks()
+	base := gfx.NewCanvas(popup.WindowWidth, popup.WindowHeight)
+	popup.RenderBaseWithHooks(base, hooks)
+	canvas := gfx.NewCanvas(popup.WindowWidth, popup.WindowHeight)
+	bgra := make([]byte, popup.WindowWidth*popup.WindowHeight*4)
+
+	mh, yh := cal.HeaderLabels()
+	state := popup.RenderState{
+		PillLabel:   "Today",
+		PillHovered: true,
+		PillHoverT:  0.5,
+		HeaderMonth: mh,
+		HeaderYear:  yh,
+	}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		cal.Update(now.Add(time.Duration((i%100)*16) * time.Millisecond))
+		popup.RenderWithDynamicBase(canvas, base, state, fonts, hooks)
+		canvas.ToPremulBGRA(bgra)
+	}
+}

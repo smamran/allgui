@@ -258,6 +258,27 @@ namespace DotGui
         }
 
         /// <summary>
+        /// Resets an existing GraphicsPath in-place to a uniform rounded rectangle without allocation.
+        /// </summary>
+        public static void ResetRoundedRectPath(GraphicsPath path, RectangleF rect, float radius)
+        {
+            path.Reset();
+            float r = Math.Min(radius, Math.Min(rect.Width, rect.Height) * 0.5f);
+            if (r <= 0.01f)
+            {
+                path.AddRectangle(rect);
+                return;
+            }
+
+            float d = r * 2f;
+            path.AddArc(rect.Left, rect.Top, d, d, 180f, 90f);
+            path.AddArc(rect.Right - d, rect.Top, d, d, 270f, 90f);
+            path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0f, 90f);
+            path.AddArc(rect.Left, rect.Bottom - d, d, d, 90f, 90f);
+            path.CloseFigure();
+        }
+
+        /// <summary>
         /// Linearly interpolates between two colors.
         /// </summary>
         public static Color LerpColor(Color a, Color b, float t)

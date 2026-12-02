@@ -15,11 +15,15 @@ namespace DotGui
     {
         private readonly int _width;
         private readonly int _height;
+        private readonly long _byteSize;
         private IntPtr _memDc;
         private IntPtr _hBitmap;
         private IntPtr _hOldBitmap;
         private IntPtr _dibBits;
+        private IntPtr _staticBits;
+        private bool _hasStaticLayer;
         private Bitmap _surfaceBitmap;
+        private Graphics _surfaceGraphics;
         private bool _disposed;
 
         public LayeredRenderer(int width, int height)
@@ -29,6 +33,7 @@ namespace DotGui
 
             _width = width;
             _height = height;
+            _byteSize = (long)width * height * 4L;
 
             IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
             try
@@ -72,6 +77,10 @@ namespace DotGui
                 // so GDI+ writes R' = R * A / 255, G' = G * A / 255, B' = B * A / 255 directly.
                 _surfaceBitmap = new Bitmap(width, height, width * 4, PixelFormat.Format32bppPArgb, _dibBits);
                 _surfaceBitmap.SetResolution(96f, 96f);
+
+                _surfaceGraphics = Graphics.FromImage(_surfaceBitmap);
+                ConfigureGraphics(_surfaceGraphics);
+                _staticBits = Marshal.AllocHGlobal(new IntPtr(_byteSize));
             }
             catch
             {
@@ -102,7 +111,30 @@ namespace DotGui
             if (hwnd == IntPtr.Zero) return;
 
             RenderToDib(drawCallback);
+            CommitToLayeredWindow(hwnd, windowLocation);
+        }
 
+        /// <summary>
+        /// Ensures the static background layer is baked once, initializes the DIB back buffer via
+        /// fast memcpy of the static cache, draws dynamic content using the persistent Graphics
+        /// context, and commits to the layered window.
+        /// </summary>
+        public void RenderCachedAndCommit(
+            IntPtr hwnd,
+            Point? windowLocation,
+            Action<Graphics> bakeStaticCallback,
+            Action<Graphics> drawDynamicCallback)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(LayeredRenderer));
+            if (drawDynamicCallback == null) throw new ArgumentNullException(nameof(drawDynamicCallback));
+            if (hwnd == IntPtr.Zero) return;
+
+            RenderToDibCached(bakeStaticCallback, drawDynamicCallback);
+            CommitToLayeredWindow(hwnd, windowLocation);
+        }
+
+        private void CommitToLayeredWindow(IntPtr hwnd, Point? windowLocation)
+        {
             IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
             try
             {
@@ -162,20 +194,51 @@ namespace DotGui
             if (_disposed) throw new ObjectDisposedException(nameof(LayeredRenderer));
             if (drawCallback == null) throw new ArgumentNullException(nameof(drawCallback));
 
-            using (Graphics g = Graphics.FromImage(_surfaceBitmap))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.CompositingQuality = CompositingQuality.HighQuality;
-                g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            _surfaceGraphics.Clear(Color.Transparent);
+            drawCallback(_surfaceGraphics);
+            _surfaceGraphics.Flush(FlushIntention.Sync);
+            ClampPremultipliedChannels();
+        }
 
-                g.Clear(Color.Transparent);
-                drawCallback(g);
-                g.Flush();
+        /// <summary>
+        /// Renders dynamic layers onto a memcpy of the pre-baked static chrome layer without
+        /// clearing, re-baking shadows/watermark/rings, or running full-surface pixel loops.
+        /// </summary>
+        public unsafe void RenderToDibCached(Action<Graphics> bakeStaticCallback, Action<Graphics> drawDynamicCallback)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(LayeredRenderer));
+            if (drawDynamicCallback == null) throw new ArgumentNullException(nameof(drawDynamicCallback));
+
+            if (!_hasStaticLayer && bakeStaticCallback != null)
+            {
+                _surfaceGraphics.Clear(Color.Transparent);
+                bakeStaticCallback(_surfaceGraphics);
+                _surfaceGraphics.Flush(FlushIntention.Sync);
+                ClampPremultipliedChannels();
+                Buffer.MemoryCopy(_dibBits.ToPointer(), _staticBits.ToPointer(), _byteSize, _byteSize);
+                _hasStaticLayer = true;
+            }
+            else if (_hasStaticLayer)
+            {
+                Buffer.MemoryCopy(_staticBits.ToPointer(), _dibBits.ToPointer(), _byteSize, _byteSize);
+            }
+            else
+            {
+                _surfaceGraphics.Clear(Color.Transparent);
             }
 
-            ClampPremultipliedChannels();
+            drawDynamicCallback(_surfaceGraphics);
+            _surfaceGraphics.Flush(FlushIntention.Sync);
+        }
+
+        private static void ConfigureGraphics(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.Default;
+            g.CompositingMode = CompositingMode.SourceOver;
+            g.CompositingQuality = CompositingQuality.HighSpeed;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.InterpolationMode = InterpolationMode.Bilinear;
         }
 
         /// <summary>
@@ -221,10 +284,22 @@ namespace DotGui
             if (_disposed) return;
             _disposed = true;
 
+            if (_surfaceGraphics != null)
+            {
+                _surfaceGraphics.Dispose();
+                _surfaceGraphics = null;
+            }
+
             if (_surfaceBitmap != null)
             {
                 _surfaceBitmap.Dispose();
                 _surfaceBitmap = null;
+            }
+
+            if (_staticBits != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(_staticBits);
+                _staticBits = IntPtr.Zero;
             }
 
             if (_memDc != IntPtr.Zero)

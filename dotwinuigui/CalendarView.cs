@@ -30,27 +30,35 @@ public sealed partial class CalendarView : Grid
         public int? DayNumber { get; set; }
         public bool IsHovered { get; set; }
         public bool IsPressed { get; set; }
+        public byte VisualStateKey { get; set; } = 255;
     }
 
     private sealed class SparkleParticle
     {
         public required UIElement Element { get; init; }
         public required CompositeTransform Transform { get; init; }
-        public double OriginX { get; init; }
-        public double OriginY { get; init; }
-        public double AngleRad { get; init; }
-        public double TravelDistance { get; init; }
-        public double RiseOffset { get; init; }
-        public double BaseScale { get; init; }
-        public double InitialRotation { get; init; }
-        public double RotationSpeed { get; init; }
-        public double TwinkleFreq { get; init; }
-        public double TwinklePhase { get; init; }
-        public double DelaySeconds { get; init; }
-        public double MaxOpacity { get; init; }
+        public double Diameter { get; init; }
+        public double OriginX { get; set; }
+        public double OriginY { get; set; }
+        public double AngleRad { get; set; }
+        public double TravelDistance { get; set; }
+        public double RiseOffset { get; set; }
+        public double BaseScale { get; set; }
+        public double InitialRotation { get; set; }
+        public double RotationSpeed { get; set; }
+        public double TwinkleFreq { get; set; }
+        public double TwinklePhase { get; set; }
+        public double DelaySeconds { get; set; }
+        public double MaxOpacity { get; set; }
     }
 
     private static readonly string[] WeekdayNames = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+    private static readonly FontFamily SegoeUiFont = new("Segoe UI");
+    private static readonly Thickness Thick1_2 = new(1.2);
+    private static readonly Thickness Thick1_5 = new(1.5);
+    private static readonly Thickness Thick1_6 = new(1.6);
+    private static readonly Thickness Thick2_0 = new(2.0);
+    private static ControlTemplate? _cachedPlainButtonTemplate;
 
     private static readonly SolidColorBrush SundayTextBrush = new(CalendarPopupTheme.SundayCoralColor);
     private static readonly SolidColorBrush WeekdayHeaderBrush = new(CalendarPopupTheme.WeekdayMutedColor);
@@ -68,21 +76,22 @@ public sealed partial class CalendarView : Grid
     private static readonly SolidColorBrush TodayFocusedFillBrush = new(CalendarPopupTheme.TodayFocusedFill);
     private static readonly SolidColorBrush TodayFocusedBorderBrush = new(CalendarPopupTheme.TodayFocusedBorder);
 
-    private static readonly Color[] GlitterColors =
+    private static readonly SolidColorBrush[] GlitterBrushes =
     [
-        CalendarPopupTheme.TodaySparkleCream,
-        CalendarPopupTheme.TodayGoldHighlight,
-        CalendarPopupTheme.TodayAccentColor
+        new(CalendarPopupTheme.TodaySparkleCream),
+        new(CalendarPopupTheme.TodayGoldHighlight),
+        new(CalendarPopupTheme.TodayAccentColor)
     ];
 
     private readonly DayCell[] _cells = new DayCell[CalendarPopupTheme.CalendarColumns * CalendarPopupTheme.CalendarRows];
     private readonly Canvas _backGlowCanvas;
     private readonly Canvas _glitterCanvas;
-    private readonly DispatcherQueueTimer _glitterTimer;
     private readonly Stopwatch _glitterClock = new();
-    private readonly List<SparkleParticle> _sparkles = new(36);
+    private readonly List<SparkleParticle> _sparkles = new(34);
     private readonly Random _rng = new();
 
+    private bool _glitterPoolCreated;
+    private bool _glitterRenderAttached;
     private Ellipse? _pulseGlow;
     private CompositeTransform? _pulseGlowTransform;
     private Ellipse? _burstRing;
@@ -94,6 +103,7 @@ public sealed partial class CalendarView : Grid
     private DateOnly _today;
     private DateOnly? _selectedDate;
     private int _todayCellIndex = -1;
+    private int _selectedCellIndex = -1;
 
     public int DisplayYear { get; private set; }
     public int DisplayMonth { get; private set; }
@@ -120,6 +130,7 @@ public sealed partial class CalendarView : Grid
             Width = Width,
             Height = Height,
             IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
             Clip = new RectangleGeometry { Rect = new Rect(0, 0, Width, Height) }
         };
 
@@ -130,16 +141,13 @@ public sealed partial class CalendarView : Grid
             Width = Width,
             Height = Height,
             IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
             Clip = new RectangleGeometry { Rect = new Rect(0, 0, Width, Height) }
         };
 
         Children.Add(_backGlowCanvas);
         Children.Add(calendarGrid);
         Children.Add(_glitterCanvas);
-
-        _glitterTimer = DispatcherQueue.CreateTimer();
-        _glitterTimer.Interval = TimeSpan.FromMilliseconds(16);
-        _glitterTimer.Tick += OnGlitterTick;
 
         RefreshCalendarGrid();
     }
@@ -244,7 +252,7 @@ public sealed partial class CalendarView : Grid
             var headerText = new TextBlock
             {
                 Text = WeekdayNames[c],
-                FontFamily = new FontFamily("Segoe UI"),
+                FontFamily = SegoeUiFont,
                 FontSize = 11.5,
                 FontWeight = FontWeights.SemiBold,
                 CharacterSpacing = 60,
@@ -273,6 +281,7 @@ public sealed partial class CalendarView : Grid
 
         // 6x7 day cells
         double cellWidth = Width / CalendarPopupTheme.CalendarColumns;
+        ControlTemplate plainTemplate = GetPlainButtonTemplate();
         for (int r = 0; r < CalendarPopupTheme.CalendarRows; r++)
         {
             for (int c = 0; c < CalendarPopupTheme.CalendarColumns; c++)
@@ -284,7 +293,7 @@ public sealed partial class CalendarView : Grid
                     Width = CalendarPopupTheme.DayCellPillWidth,
                     Height = CalendarPopupTheme.DayCellPillHeight,
                     CornerRadius = new CornerRadius(CalendarPopupTheme.DayCellPillRadius),
-                    BorderThickness = new Thickness(1.5),
+                    BorderThickness = Thick1_5,
                     Background = TransparentBrush,
                     BorderBrush = TransparentBrush,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -293,7 +302,7 @@ public sealed partial class CalendarView : Grid
 
                 var dayText = new TextBlock
                 {
-                    FontFamily = new FontFamily("Segoe UI"),
+                    FontFamily = SegoeUiFont,
                     FontSize = 15.0,
                     FontWeight = FontWeights.SemiBold,
                     HorizontalAlignment = HorizontalAlignment.Center,
@@ -319,7 +328,7 @@ public sealed partial class CalendarView : Grid
                     IsTabStop = false,
                     AllowFocusOnInteraction = false,
                     Content = buttonContent,
-                    Template = CreatePlainButtonTemplate()
+                    Template = plainTemplate
                 };
 
                 var cell = new DayCell
@@ -376,9 +385,9 @@ public sealed partial class CalendarView : Grid
         return grid;
     }
 
-    private static ControlTemplate CreatePlainButtonTemplate()
+    private static ControlTemplate GetPlainButtonTemplate()
     {
-        return (ControlTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+        return _cachedPlainButtonTemplate ??= (ControlTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
             """
             <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button">
                 <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
@@ -393,8 +402,16 @@ public sealed partial class CalendarView : Grid
             return;
         }
 
+        int nextIndex = cell.Row * CalendarPopupTheme.CalendarColumns + cell.Column;
+        int prevSelectedIndex = _selectedCellIndex;
         _selectedDate = new DateOnly(DisplayYear, DisplayMonth, cell.DayNumber.Value);
-        UpdateAllCellVisuals();
+        _selectedCellIndex = nextIndex;
+
+        if (prevSelectedIndex >= 0 && prevSelectedIndex < _cells.Length && prevSelectedIndex != nextIndex)
+        {
+            UpdateCellVisual(_cells[prevSelectedIndex]);
+        }
+        UpdateCellVisual(cell);
     }
 
     private void RefreshCalendarGrid()
@@ -403,6 +420,7 @@ public sealed partial class CalendarView : Grid
         int daysInMonth = DateTime.DaysInMonth(DisplayYear, DisplayMonth);
         int firstCol = (int)new DateTime(DisplayYear, DisplayMonth, 1).DayOfWeek; // Sunday = 0 .. Saturday = 6
         _todayCellIndex = -1;
+        _selectedCellIndex = -1;
 
         for (int i = 0; i < _cells.Length; i++)
         {
@@ -414,10 +432,18 @@ public sealed partial class CalendarView : Grid
                 cell.DayText.Text = day.ToString(CultureInfo.InvariantCulture);
                 cell.Button.Visibility = Visibility.Visible;
                 cell.Button.IsHitTestVisible = true;
+                cell.VisualStateKey = 255;
 
                 if (DisplayYear == _today.Year && DisplayMonth == _today.Month && day == _today.Day)
                 {
                     _todayCellIndex = i;
+                }
+                if (_selectedDate.HasValue
+                    && _selectedDate.Value.Year == DisplayYear
+                    && _selectedDate.Value.Month == DisplayMonth
+                    && _selectedDate.Value.Day == day)
+                {
+                    _selectedCellIndex = i;
                 }
             }
             else
@@ -425,6 +451,7 @@ public sealed partial class CalendarView : Grid
                 cell.DayNumber = null;
                 cell.IsHovered = false;
                 cell.IsPressed = false;
+                cell.VisualStateKey = 255;
                 cell.DayText.Text = string.Empty;
                 cell.Button.Visibility = Visibility.Collapsed;
                 cell.Button.IsHitTestVisible = false;
@@ -449,16 +476,31 @@ public sealed partial class CalendarView : Grid
             return;
         }
 
-        var cellDate = new DateOnly(DisplayYear, DisplayMonth, cell.DayNumber.Value);
-        bool isToday = cellDate == _today;
-        bool isSelected = _selectedDate.HasValue && cellDate == _selectedDate.Value;
+        int day = cell.DayNumber.Value;
+        bool isToday = DisplayYear == _today.Year && DisplayMonth == _today.Month && day == _today.Day;
+        bool isSelected = _selectedDate.HasValue
+            && _selectedDate.Value.Year == DisplayYear
+            && _selectedDate.Value.Month == DisplayMonth
+            && _selectedDate.Value.Day == day;
         bool isSunday = cell.Column == 0;
+
+        byte nextKey = (byte)(
+            (isToday ? 1 : 0) |
+            (isSelected ? 2 : 0) |
+            ((cell.IsHovered || cell.IsPressed) ? 4 : 0) |
+            (isSunday ? 8 : 0));
+
+        if (cell.VisualStateKey == nextKey)
+        {
+            return;
+        }
+        cell.VisualStateKey = nextKey;
 
         if (isToday && isSelected)
         {
             cell.PillBorder.Background = TodayFocusedFillBrush;
             cell.PillBorder.BorderBrush = TodayFocusedBorderBrush;
-            cell.PillBorder.BorderThickness = new Thickness(2.0);
+            cell.PillBorder.BorderThickness = Thick2_0;
             cell.DayText.Foreground = TodayFocusedTextBrush;
             cell.DayText.FontWeight = FontWeights.Bold;
         }
@@ -466,7 +508,7 @@ public sealed partial class CalendarView : Grid
         {
             cell.PillBorder.Background = cell.IsHovered ? TodayFocusedFillBrush : TodayFillBrush;
             cell.PillBorder.BorderBrush = TodayBorderBrush;
-            cell.PillBorder.BorderThickness = new Thickness(1.6);
+            cell.PillBorder.BorderThickness = Thick1_6;
             cell.DayText.Foreground = TodayTextBrush;
             cell.DayText.FontWeight = FontWeights.Bold;
         }
@@ -474,7 +516,7 @@ public sealed partial class CalendarView : Grid
         {
             cell.PillBorder.Background = SelectedFillBrush;
             cell.PillBorder.BorderBrush = SelectedBorderBrush;
-            cell.PillBorder.BorderThickness = new Thickness(1.5);
+            cell.PillBorder.BorderThickness = Thick1_5;
             cell.DayText.Foreground = isSunday ? SundayTextBrush : RegularDayTextBrush;
             cell.DayText.FontWeight = FontWeights.Bold;
         }
@@ -482,7 +524,7 @@ public sealed partial class CalendarView : Grid
         {
             cell.PillBorder.Background = HoverFillBrush;
             cell.PillBorder.BorderBrush = HoverBorderBrush;
-            cell.PillBorder.BorderThickness = new Thickness(1.2);
+            cell.PillBorder.BorderThickness = Thick1_2;
             cell.DayText.Foreground = isSunday ? SundayTextBrush : RegularDayTextBrush;
             cell.DayText.FontWeight = FontWeights.SemiBold;
         }
@@ -490,7 +532,7 @@ public sealed partial class CalendarView : Grid
         {
             cell.PillBorder.Background = TransparentBrush;
             cell.PillBorder.BorderBrush = TransparentBrush;
-            cell.PillBorder.BorderThickness = new Thickness(1.5);
+            cell.PillBorder.BorderThickness = Thick1_5;
             cell.DayText.Foreground = isSunday ? SundayTextBrush : RegularDayTextBrush;
             cell.DayText.FontWeight = FontWeights.SemiBold;
         }
@@ -506,9 +548,13 @@ public sealed partial class CalendarView : Grid
         return (cx, cy);
     }
 
-    private void StartGlitterBurst(double centerX, double centerY)
+    private void EnsureGlitterPool()
     {
-        StopAndClearGlitter();
+        if (_glitterPoolCreated)
+        {
+            return;
+        }
+        _glitterPoolCreated = true;
 
         // 1. Soft pulsing amber radial glow behind today's cell
         const double glowSize = 116.0;
@@ -533,8 +579,6 @@ public sealed partial class CalendarView : Grid
             Opacity = 0.0,
             RenderTransform = _pulseGlowTransform
         };
-        Canvas.SetLeft(_pulseGlow, centerX - glowSize * 0.5);
-        Canvas.SetTop(_pulseGlow, centerY - glowSize * 0.5);
         _backGlowCanvas.Children.Add(_pulseGlow);
 
         // 2. Expanding golden ring around today's cell
@@ -545,13 +589,11 @@ public sealed partial class CalendarView : Grid
         {
             Width = ringW,
             Height = ringH,
-            Stroke = new SolidColorBrush(CalendarPopupTheme.TodayGoldHighlight),
+            Stroke = GlitterBrushes[1],
             StrokeThickness = 1.8,
             Opacity = 0.0,
             RenderTransform = _burstRingTransform
         };
-        Canvas.SetLeft(_burstRing, centerX - ringW * 0.5);
-        Canvas.SetTop(_burstRing, centerY - ringH * 0.5);
         _glitterCanvas.Children.Add(_burstRing);
 
         // 3. Subtle diagonal golden shimmer sweep across today's pill
@@ -586,23 +628,18 @@ public sealed partial class CalendarView : Grid
             Child = innerSweepCanvas,
             Opacity = 0.0
         };
-        Canvas.SetLeft(_shimmerClipHost, centerX - ringW * 0.5);
-        Canvas.SetTop(_shimmerClipHost, centerY - ringH * 0.5);
         _glitterCanvas.Children.Add(_shimmerClipHost);
 
-        // 4. Twinkling 4-point star sparkles + fine golden dust motes
+        // 4. Pooled 4-point star sparkles + fine golden dust motes
         const int starCount = 24;
         const int moteCount = 10;
 
         for (int i = 0; i < starCount; i++)
         {
-            double baseAngle = (Math.PI * 2.0 * i / starCount) + (_rng.NextDouble() - 0.5) * 0.28;
-            double originOffset = 6.0 + _rng.NextDouble() * 14.0;
-            Color color = GlitterColors[i % GlitterColors.Length];
             var star = new Path
             {
                 Data = CreateFourPointStarGeometry(),
-                Fill = new SolidColorBrush(color),
+                Fill = GlitterBrushes[i % GlitterBrushes.Length],
                 Opacity = 0.0
             };
             var transform = new CompositeTransform();
@@ -613,32 +650,18 @@ public sealed partial class CalendarView : Grid
             {
                 Element = star,
                 Transform = transform,
-                OriginX = centerX + Math.Cos(baseAngle) * originOffset,
-                OriginY = centerY + Math.Sin(baseAngle) * originOffset,
-                AngleRad = baseAngle,
-                TravelDistance = 20.0 + _rng.NextDouble() * 44.0,
-                RiseOffset = -4.0 - _rng.NextDouble() * 14.0,
-                BaseScale = 0.36 + _rng.NextDouble() * 0.58,
-                InitialRotation = _rng.NextDouble() * 45.0,
-                RotationSpeed = (_rng.NextDouble() - 0.5) * 140.0,
-                TwinkleFreq = 7.5 + _rng.NextDouble() * 7.5,
-                TwinklePhase = _rng.NextDouble() * Math.PI * 2.0,
-                DelaySeconds = _rng.NextDouble() * 0.16,
-                MaxOpacity = 0.82 + _rng.NextDouble() * 0.18
+                Diameter = 0.0
             });
         }
 
         for (int i = 0; i < moteCount; i++)
         {
-            double angle = _rng.NextDouble() * Math.PI * 2.0;
-            double originOffset = 8.0 + _rng.NextDouble() * 16.0;
             double diameter = 2.4 + _rng.NextDouble() * 2.0;
-            Color color = GlitterColors[(i + 1) % GlitterColors.Length];
             var mote = new Ellipse
             {
                 Width = diameter,
                 Height = diameter,
-                Fill = new SolidColorBrush(color),
+                Fill = GlitterBrushes[(i + 1) % GlitterBrushes.Length],
                 Opacity = 0.0
             };
             var transform = new CompositeTransform
@@ -653,26 +676,90 @@ public sealed partial class CalendarView : Grid
             {
                 Element = mote,
                 Transform = transform,
-                OriginX = centerX + Math.Cos(angle) * originOffset - diameter * 0.5,
-                OriginY = centerY + Math.Sin(angle) * originOffset - diameter * 0.5,
-                AngleRad = angle,
-                TravelDistance = 24.0 + _rng.NextDouble() * 48.0,
-                RiseOffset = -6.0 - _rng.NextDouble() * 16.0,
-                BaseScale = 1.0,
-                InitialRotation = 0.0,
-                RotationSpeed = 0.0,
-                TwinkleFreq = 9.0 + _rng.NextDouble() * 8.0,
-                TwinklePhase = _rng.NextDouble() * Math.PI * 2.0,
-                DelaySeconds = _rng.NextDouble() * 0.14,
-                MaxOpacity = 0.75 + _rng.NextDouble() * 0.25
+                Diameter = diameter
             });
         }
-
-        _glitterClock.Restart();
-        _glitterTimer.Start();
     }
 
-    private void OnGlitterTick(DispatcherQueueTimer sender, object args)
+    private void StartGlitterBurst(double centerX, double centerY)
+    {
+        EnsureGlitterPool();
+
+        const double glowSize = 116.0;
+        double ringW = CalendarPopupTheme.DayCellPillWidth;
+        double ringH = CalendarPopupTheme.DayCellPillHeight;
+
+        if (_pulseGlow is not null)
+        {
+            Canvas.SetLeft(_pulseGlow, centerX - glowSize * 0.5);
+            Canvas.SetTop(_pulseGlow, centerY - glowSize * 0.5);
+            _pulseGlow.Opacity = 0.0;
+        }
+        if (_burstRing is not null)
+        {
+            Canvas.SetLeft(_burstRing, centerX - ringW * 0.5);
+            Canvas.SetTop(_burstRing, centerY - ringH * 0.5);
+            _burstRing.Opacity = 0.0;
+        }
+        if (_shimmerClipHost is not null)
+        {
+            Canvas.SetLeft(_shimmerClipHost, centerX - ringW * 0.5);
+            Canvas.SetTop(_shimmerClipHost, centerY - ringH * 0.5);
+            _shimmerClipHost.Opacity = 0.0;
+        }
+
+        const int starCount = 24;
+        for (int i = 0; i < _sparkles.Count; i++)
+        {
+            SparkleParticle p = _sparkles[i];
+            p.Element.Opacity = 0.0;
+            if (i < starCount)
+            {
+                double baseAngle = (Math.PI * 2.0 * i / starCount) + (_rng.NextDouble() - 0.5) * 0.28;
+                double originOffset = 6.0 + _rng.NextDouble() * 14.0;
+                p.OriginX = centerX + Math.Cos(baseAngle) * originOffset;
+                p.OriginY = centerY + Math.Sin(baseAngle) * originOffset;
+                p.AngleRad = baseAngle;
+                p.TravelDistance = 20.0 + _rng.NextDouble() * 44.0;
+                p.RiseOffset = -4.0 - _rng.NextDouble() * 14.0;
+                p.BaseScale = 0.36 + _rng.NextDouble() * 0.58;
+                p.InitialRotation = _rng.NextDouble() * 45.0;
+                p.RotationSpeed = (_rng.NextDouble() - 0.5) * 140.0;
+                p.TwinkleFreq = 7.5 + _rng.NextDouble() * 7.5;
+                p.TwinklePhase = _rng.NextDouble() * Math.PI * 2.0;
+                p.DelaySeconds = _rng.NextDouble() * 0.16;
+                p.MaxOpacity = 0.82 + _rng.NextDouble() * 0.18;
+            }
+            else
+            {
+                double angle = _rng.NextDouble() * Math.PI * 2.0;
+                double originOffset = 8.0 + _rng.NextDouble() * 16.0;
+                p.OriginX = centerX + Math.Cos(angle) * originOffset - p.Diameter * 0.5;
+                p.OriginY = centerY + Math.Sin(angle) * originOffset - p.Diameter * 0.5;
+                p.AngleRad = angle;
+                p.TravelDistance = 24.0 + _rng.NextDouble() * 48.0;
+                p.RiseOffset = -6.0 - _rng.NextDouble() * 16.0;
+                p.BaseScale = 1.0;
+                p.InitialRotation = 0.0;
+                p.RotationSpeed = 0.0;
+                p.TwinkleFreq = 9.0 + _rng.NextDouble() * 8.0;
+                p.TwinklePhase = _rng.NextDouble() * Math.PI * 2.0;
+                p.DelaySeconds = _rng.NextDouble() * 0.14;
+                p.MaxOpacity = 0.75 + _rng.NextDouble() * 0.25;
+            }
+        }
+
+        _backGlowCanvas.Visibility = Visibility.Visible;
+        _glitterCanvas.Visibility = Visibility.Visible;
+        _glitterClock.Restart();
+        if (!_glitterRenderAttached)
+        {
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnGlitterCompositionRendering;
+            _glitterRenderAttached = true;
+        }
+    }
+
+    private void OnGlitterCompositionRendering(object? sender, object args)
     {
         double elapsed = _glitterClock.Elapsed.TotalSeconds;
         double duration = CalendarPopupTheme.GlitterDurationSeconds;
@@ -758,18 +845,14 @@ public sealed partial class CalendarView : Grid
 
     private void StopAndClearGlitter()
     {
-        _glitterTimer.Stop();
+        if (_glitterRenderAttached)
+        {
+            Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnGlitterCompositionRendering;
+            _glitterRenderAttached = false;
+        }
         _glitterClock.Reset();
-        _sparkles.Clear();
-        _backGlowCanvas.Children.Clear();
-        _glitterCanvas.Children.Clear();
-        _pulseGlow = null;
-        _pulseGlowTransform = null;
-        _burstRing = null;
-        _burstRingTransform = null;
-        _shimmerClipHost = null;
-        _shimmerBar = null;
-        _shimmerTransform = null;
+        _backGlowCanvas.Visibility = Visibility.Collapsed;
+        _glitterCanvas.Visibility = Visibility.Collapsed;
     }
 
     private static PathGeometry CreateFourPointStarGeometry()
